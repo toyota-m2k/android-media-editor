@@ -54,6 +54,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import io.github.toyota32k.lib.player.model.associatePlayerView
+import io.github.toyota32k.lib.player.model.dissociatePlayerView
+import io.github.toyota32k.lib.player.model.attachPhotoView
 
 /**
  * 編集する動画・画像の表示ビュー

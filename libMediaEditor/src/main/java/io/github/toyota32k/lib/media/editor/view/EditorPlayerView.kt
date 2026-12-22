@@ -17,6 +17,7 @@ import io.github.toyota32k.lib.media.editor.model.MediaEditorModel
 import io.github.toyota32k.utils.gesture.IUtManipulationTarget
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import io.github.toyota32k.lib.player.model.commandVolume
 
 /**
  * 動画編集用プレーヤービュー
