@@ -21,6 +21,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import java.io.Closeable
 import kotlin.math.max
@@ -70,6 +73,15 @@ open class MediaEditorModel(
             else -> EditMode.NORMAL
         }
     }.stateIn(playerModel.scope, SharingStarted.Lazily, EditMode.NORMAL)
+
+    init {
+        // 範囲選択モード（スライダーの拡大）は動画の長さに依存するので、ソースが切り替わったら解除する
+        playerModel.currentSource.drop(1).onEach {
+            if (playerControllerModel.rangePlayModel.value != null) {
+                playerControllerModel.setRangePlayModel(null)
+            }
+        }.launchIn(playerModel.scope)
+    }
 
     /**
      * 画像ソース情報

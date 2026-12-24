@@ -3,14 +3,14 @@ package io.github.toyota32k.lib.media.editor.handler.split
 import androidx.documentfile.provider.DocumentFile
 import io.github.toyota32k.lib.media.editor.dialog.NameDialog
 import io.github.toyota32k.lib.media.editor.handler.FileUtil
-import io.github.toyota32k.lib.media.editor.model.AmeGlobal
+import io.github.toyota32k.lib.media.editor.handler.positionTextForFileName
 import io.github.toyota32k.lib.media.editor.model.IMultiOutputFileSelector
 import io.github.toyota32k.lib.media.editor.model.IMultiSplitResult
 import io.github.toyota32k.media.lib.io.AndroidFile
 import io.github.toyota32k.media.lib.io.IOutputMediaFile
 import io.github.toyota32k.media.lib.types.RangeMs
-import io.github.toyota32k.utils.TimeSpan
 import io.github.toyota32k.utils.UtLib
+import java.io.IOException
 import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -27,7 +27,7 @@ class OutputWorkFileSelector(subFolder:String?=null) : IMultiOutputFileSelector 
         return true
     }
     override suspend fun selectOutputFile(index: Int, positionMs: Long): IOutputMediaFile {
-        val time = if (positionMs>0) TimeSpan(positionMs).run { if(hours>0) "$hours.$minutes.$seconds}" else "$minutes.$seconds"} else ""
+        val time = positionTextForFileName(positionMs)
         return FileUtil.createWorkFile(null, "${index}-${time}-", ".mp4")
     }
     override suspend fun finalize(result: IMultiSplitResult) {
@@ -51,7 +51,7 @@ open class OneByOneExportFileSelector(val prefix:String="mov-", dateFormat: Date
     }
 
     override suspend fun selectOutputFile(index: Int, positionMs: Long): IOutputMediaFile? {
-        val time = if (positionMs>0) TimeSpan(positionMs).run { if(hours>0) "$hours.$minutes.$seconds}" else "$minutes.$seconds"} else ""
+        val time = positionTextForFileName(positionMs)
         val initialName = "${getBaseName()}-${index+1}-$time"
         return FileUtil.selectFile("video/mp4", initialName)
     }
@@ -73,8 +73,8 @@ open class ExportToDirectoryFileSelector(prefix: String="mov-", dateFormat: Date
         val name = "${getBaseName()}-${index+1}-${positionMs/1000L}.mp4"
         val file = targetFolder.createFile("video/mp4", name)
         if (file==null) {
-            AmeGlobal.logger.error("failed to create file: $name")
-            return null
+            // null を返すとキャンセル扱いになるので、例外にして失敗を伝える
+            throw IOException("Cannot create file: $name")
         }
         return AndroidFile(file.uri, UtLib.applicationContext)
     }

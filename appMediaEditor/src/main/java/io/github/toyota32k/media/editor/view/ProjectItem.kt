@@ -34,7 +34,6 @@ import java.util.Locale
 /**
  * プロジェクトの一覧
  *
- * @param showCopied アプリ内にコピーして編集しているプロジェクトに、印をつける
  * @param onDelete 右へスワイプして削除された。呼ばれた側で projects から取り除くこと。
  */
 @Composable
@@ -44,7 +43,6 @@ fun ProjectList(
     onSelect: (Project) -> Unit,
     onDelete: (Project) -> Unit,
     modifier: Modifier = Modifier,
-    showCopied: Boolean = true,
 ) {
     LazyColumn(modifier) {
         items(projects, key = { it.id }) { project ->
@@ -55,7 +53,7 @@ fun ProjectList(
                     enableDismissFromEndToStart = false,
                     onDismiss = { onDelete(project) },
                 ) {
-                    ProjectItem(project, project.id == selected?.id, showCopied) { onSelect(project) }
+                    ProjectItem(project, project.id == selected?.id) { onSelect(project) }
                 }
                 HorizontalDivider()
             }
@@ -64,7 +62,7 @@ fun ProjectList(
 }
 
 @Composable
-private fun ProjectItem(project: Project, selected: Boolean, showCopied: Boolean, onClick: () -> Unit) {
+private fun ProjectItem(project: Project, selected: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val textColor = if (selected) colors.onSecondary else colors.onSurface
     val subTextColor = if (selected) colors.onSecondary else colors.onSurfaceVariant
@@ -86,7 +84,7 @@ private fun ProjectItem(project: Project, selected: Boolean, showCopied: Boolean
             Text(project.name, color = textColor, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(remember(project.fileTimestamp) { formatTimestamp(project.fileTimestamp) }, color = subTextColor, fontSize = 14.sp)
-                if (showCopied && project.copied) {
+                if (project.copied) {
                     Icon(
                         painterResource(R.drawable.ic_menu_right),
                         contentDescription = null,

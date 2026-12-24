@@ -15,6 +15,7 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
 import io.github.toyota32k.compose.dialog.UtComposeDialogHost
@@ -23,10 +24,12 @@ import io.github.toyota32k.compose.dialog.UtComposeTaskManager
 import io.github.toyota32k.compose.dialog.requestPermissions
 import io.github.toyota32k.compose.dialog.showConfirmMessageBox
 import io.github.toyota32k.compose.dialog.showYesNoMessageBox
+import io.github.toyota32k.lib.media.editor.handler.positionTextForFileName
 import io.github.toyota32k.lib.media.editor.handler.save.GenericSaveFileHandler
 import io.github.toyota32k.lib.media.editor.handler.save.VideoSaveResult
 import io.github.toyota32k.lib.media.editor.handler.split.GenericSplitHandler
 import io.github.toyota32k.lib.media.editor.model.IMediaSourceWithMutableChapterList
+import io.github.toyota32k.lib.media.editor.model.IMultiSplitResult
 import io.github.toyota32k.lib.media.editor.model.ISaveResult
 import io.github.toyota32k.lib.media.editor.model.MaskCoreParams
 import io.github.toyota32k.lib.media.editor.model.MediaEditorModel
@@ -42,6 +45,7 @@ import io.github.toyota32k.media.editor.compose.AppTheme
 import io.github.toyota32k.media.editor.dialog.ColorVariationDialog
 import io.github.toyota32k.media.editor.dialog.DetailMessageDialog
 import io.github.toyota32k.media.editor.dialog.SnapshotDialog
+import io.github.toyota32k.media.editor.project.AddProjectResult
 import io.github.toyota32k.media.editor.project.Project
 import io.github.toyota32k.media.editor.project.ProjectDB
 import io.github.toyota32k.media.editor.providers.CustomExportToDirectoryFileSelector
@@ -50,7 +54,6 @@ import io.github.toyota32k.media.editor.view.MainScreen
 import io.github.toyota32k.media.editor.view.ProjectListViewModel
 import io.github.toyota32k.media.lib.io.AndroidFile
 import io.github.toyota32k.media.lib.io.toAndroidFile
-import io.github.toyota32k.utils.TimeSpan
 import io.github.toyota32k.utils.UtLib
 import io.github.toyota32k.utils.android.PackageUtil
 import io.github.toyota32k.utils.android.RefBitmap
@@ -96,28 +99,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    class MainViewModel(application: Application): AndroidViewModel(application) {
-        /**
-         * OpenInで渡されたUriを保持するクラス
-         * デバイスを回転するたびにインポート処理が
-         */
-        class OpenInInfo {
-            var uri:Uri? = null
-                private set
-            var result:Boolean = false
-                private set
-            fun reset() {
-                uri = null
-                result = false
-            }
-            fun set(uri:Uri, result:Boolean) {
-                this.uri = uri
-                this.result = result
-            }
-            fun isHandled(uri:Uri):Boolean {
-                return uri == this.uri
-            }
+    class MainViewModel(application: Application, private val savedState: SavedStateHandle): AndroidViewModel(application) {
+        companion object {
+            private const val KEY_HANDLED_URI = "handledIncomingUri"
         }
+
+        /**
+         * 取り込み済みの、「共有」で渡されたUri
+         * 画面回転などで Activity が作り直されるたびに、取り込みを繰り返さないように覚えておく。
+         */
+        var handledIncomingUri: Uri?
+            get() = savedState[KEY_HANDLED_URI]
+            set(v) { savedState[KEY_HANDLED_URI] = v }
+
         val logger = UtLog("VM")
         val localData = LocalData(application)
         val projectDb = ProjectDB(application)
@@ -126,7 +120,6 @@ class MainActivity : AppCompatActivity() {
         val projectPanelOpened = MutableStateFlow<Boolean>(true)
 //        val requestShowPanel = MutableStateFlow(true)
 
-        var openInInfo = OpenInInfo()
         val projectListViewModel = ProjectListViewModel(projectDb, application, ::saveCurrentProject)
         val projectName: StateFlow<String> get() = projectListViewModel.currentProjectName
 
@@ -157,7 +150,7 @@ class MainActivity : AppCompatActivity() {
             // bitmap は、このメソッドから戻ると解放される可能性があるので、タスクが終わるまで参照を保持する
             bitmap.addRef()
             UtComposeTask.launch("MainViewModel.snapshot") {
-                val time = if (pos > 0) TimeSpan(pos).run { if (hours > 0) "$hours.$minutes.$seconds}" else "$minutes.$seconds" } else ""
+                val time = positionTextForFileName(pos)
                 val initialName = projectName.value.takeIf { it.lowercase().startsWith("img-") } ?: "img-${projectName.value}-$time"
                 SnapshotDialog.showBitmap(bitmap, initialName = initialName, editorModel.cropHandler.maskViewModel.getParams())
                 logger.debug("completed")
@@ -196,6 +189,8 @@ class MainActivity : AppCompatActivity() {
             } else {
                 editorModel.cropHandler.maskViewModel.setParams(MaskCoreParams.IDENTITY)
             }
+            // 写真の解像度は、読み込みが終わったら適用される（0 は変更なし）
+            editorModel.cropHandler.resolutionInt = project.resolution
             return source
         }
 
@@ -300,6 +295,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         viewModel.editorModel.saveFileHandler.listener.addOnSavedListener(this, ::onSaved)
+        viewModel.editorModel.splitHandler.listener.addOnSavedListener(this, ::onSplit)
 
         // Activity が作り直されたときは、前の Activity が始めた処理が終わってから実行する
         UtComposeTask.launch("MainActivity.start", allowSequential = true) {
@@ -348,41 +344,36 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private suspend fun acceptIncomingData():Boolean {
-        if (intent?.action == Intent.ACTION_SEND) {
-            // 外部アプリから「送る」られた
-            // intentからUriを取り出す。
-            val uri = if (intent.type?.startsWith("image/") == true || intent.type?.startsWith("video/") == true) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
-                }
-            } else null
+    private fun onSplit(result: IMultiSplitResult) {
+        val message = SplitResultMessage.of(result) ?: return
+        UtComposeTask.launch("split.completed") {
+            showConfirmMessageBox(message.title, message.message)
+        }
+    }
 
-            if (uri==null) {
-                // 処理対象のUriではなかった
-                viewModel.openInInfo.reset()
-                return false
+    /** 外部アプリから「共有」で渡された動画・画像を、プロジェクトとして読み込む */
+    private suspend fun acceptIncomingData() {
+        if (intent?.action != Intent.ACTION_SEND) return
+        // 「最近使ったアプリ」から起動し直したときは、前回の Intent がそのまま渡される
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        // intentからUriを取り出す。
+        val uri = if (intent.type?.startsWith("image/") == true || intent.type?.startsWith("video/") == true) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
             }
+        } else null
+        if (uri == null || uri == viewModel.handledIncomingUri) return
 
-            if (viewModel.openInInfo.isHandled(uri)) {
-                // すでに処理済みのUri
-                return viewModel.openInInfo.result
-            }
-            try {
-                // URIから動画・画像をプロジェクトとして読み込む
-                viewModel.projectListViewModel.addProjectWithMediaUri(uri).apply {
-                    viewModel.openInInfo.set(uri, this)
-                }
-            } catch (e: Throwable) {
-                logger.error(e)
-                return false
+        val result = viewModel.projectListViewModel.addProjectWithMediaUri(uri)
+        viewModel.handledIncomingUri = uri
+        if (result is AddProjectResult.Failed) {
+            UtComposeTask.launch("open-in.error") {
+                showConfirmMessageBox("Error", result.message)
             }
         }
-        viewModel.openInInfo.reset()
-        return false
     }
 
     override fun onPause() {

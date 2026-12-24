@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="magnify_timeline">Magnify Timeline</string>
     <string name="make_chapter">Add a chapter at current position</string>
     <string name="make_chapter_and_skip">Add a chapter at current position and disable before section.</string>
     <string name="make_region_skip">Disable current section.</string>
@@ -18,9 +17,7 @@
     <string name="aspect_free">Free</string>
     <string name="aspect_4_3">4:3</string>
     <string name="aspect_16_9">16:9</string>
-    <string name="enable_partial_mode">Enable Partial Mode</string>
     <string name="label_part_span">Span Of A Part</string>
-    <string name="span_1_min">1 min</string>
     <string name="span_3_min">3 min</string>
     <string name="span_5_min">5 min</string>
     <string name="span_10_min">10 min</string>
@@ -36,7 +33,6 @@
     <string name="radio_export">Export as File</string>
     <string name="radio_overwrite">Overwrite</string>
     <string name="radio_save_as">Save in Media Store</string>
-    <string name="file_name_label">Filename</string>
     <string name="aspect_4_3_portrait">4:3 (Portrait)</string>
     <string name="aspect_16_9_portrait">16:9 (Portrait)</string>
     <string name="split_at_current_position">At Current Position</string>

@@ -43,6 +43,10 @@ interface ICropHandler : IDisposable {
     val maskViewModel: CropMaskViewModel
     val cropImageModel: CropImageModel
 
+    /**
+     * 写真の解像度（長辺の長さ）。元のまま、または写真でなければ 0。
+     * 写真の読み込みが終わる前に設定してもよい（読み込みが終わったら適用する）。写真でなければ、設定しても無視する。
+     */
     var resolutionInt: Int
 
     // endregion

@@ -50,6 +50,9 @@ class SliderPartitionDialog(private val viewModel: SliderPartitionViewModel) : U
         val minSpan = 1 // min
         val maxSpan get() = ((naturalDuration - minSpan) / 60000).toInt().coerceAtLeast(minSpan + 1)
 
+        /** 選択できる長さの上限（分）。動画全体より短くなければならない */
+        val spanLimit: Int get() = ((naturalDuration - 1) / 60000).toInt().coerceAtLeast(minSpan)
+
         /** 3, 5, 10（分）。CUSTOM なら customSpan を使う */
         val presetSpan = MutableStateFlow(DEFAULT_SPAN_MIN)
         val customSpan = MutableStateFlow(1f)
@@ -58,15 +61,15 @@ class SliderPartitionDialog(private val viewModel: SliderPartitionViewModel) : U
             if (params == null) return
             naturalDuration = params.duration
             val spanInMin = (params.span / 60000L).toInt()
-            if (spanInMin in PRESETS) {
+            if (spanInMin in PRESETS && spanInMin <= spanLimit) {
                 presetSpan.value = spanInMin
             } else {
                 presetSpan.value = CUSTOM
-                customSpan.value = spanInMin.coerceIn(minSpan, maxSpan).toFloat()
+                customSpan.value = spanInMin.coerceIn(minSpan, spanLimit).toFloat()
             }
         }
 
-        val spanInMin: Long get() = if (presetSpan.value == CUSTOM) customSpan.value.roundToLong() else presetSpan.value.toLong()
+        val spanInMin: Long get() = (if (presetSpan.value == CUSTOM) customSpan.value.roundToLong() else presetSpan.value.toLong()).coerceAtMost(spanLimit.toLong())
 
         fun toSliderPartition(): SliderPartition {
             return SliderPartition(!reset, naturalDuration, spanInMin * 60000L)
@@ -108,11 +111,11 @@ class SliderPartitionDialog(private val viewModel: SliderPartitionViewModel) : U
                     10 to R.string.span_10_min,
                     SliderPartitionViewModel.CUSTOM to R.string.span_custom,
                 ).forEach { (value, label) ->
-                    LabeledRadioButton(stringResource(label), preset == value) { viewModel.presetSpan.value = value }
+                    LabeledRadioButton(stringResource(label), preset == value, enabled = value <= viewModel.spanLimit) { viewModel.presetSpan.value = value }
                 }
             }
             Text(
-                if (preset == SliderPartitionViewModel.CUSTOM) "${custom.roundToInt()} min" else "$preset min",
+                if (preset == SliderPartitionViewModel.CUSTOM) "${custom.roundToInt().coerceAtMost(viewModel.spanLimit)} min" else "$preset min",
                 modifier = Modifier.align(Alignment.End),
             )
             val min = viewModel.minSpan

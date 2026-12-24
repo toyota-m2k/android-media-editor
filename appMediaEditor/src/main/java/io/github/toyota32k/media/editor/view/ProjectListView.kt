@@ -46,11 +46,13 @@ import io.github.toyota32k.media.editor.MainActivity.MediaSource.Companion.getTy
 import io.github.toyota32k.media.editor.R
 import io.github.toyota32k.media.editor.compose.awaitTaskCatching
 import io.github.toyota32k.media.editor.dialog.DetailMessageDialog
+import io.github.toyota32k.media.editor.project.AddProjectResult
 import io.github.toyota32k.media.editor.project.Project
 import io.github.toyota32k.media.editor.project.ProjectDB
 import io.github.toyota32k.media.lib.io.toAndroidFile
 import io.github.toyota32k.media.lib.processor.Analyzer
 import io.github.toyota32k.utils.android.toUtFile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -93,13 +95,25 @@ class ProjectListViewModel(val projectDb: ProjectDB, val application: Applicatio
     fun addProject() {
         UtComposeTask.launch("addProject") {
             val uri = openDocument("video/*", "image/*") ?: return@launch
-            if (!addProjectWithMediaUri(uri)) {
-                showConfirmMessageBox("Error", "Cannot create project.")
+            val result = addProjectWithMediaUri(uri)
+            if (result is AddProjectResult.Failed) {
+                showConfirmMessageBox("Error", result.message)
             }
         }
     }
 
-    suspend fun addProjectWithMediaUri(uri: Uri): Boolean {
+    suspend fun addProjectWithMediaUri(uri: Uri): AddProjectResult {
+        return try {
+            addProjectCore(uri)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.error(e)
+            AddProjectResult.Failed(e)
+        }
+    }
+
+    private suspend fun addProjectCore(uri: Uri): AddProjectResult {
         saveCurrentProject()
         val project = withContext(Dispatchers.IO) {
             projectDb.getProject(uri)
@@ -110,7 +124,7 @@ class ProjectListViewModel(val projectDb: ProjectDB, val application: Applicatio
         } else {
             val file = uri.toAndroidFile(application)
             val name = FileUtil.getBaseName(file).takeIf { !it.isNullOrBlank() } ?: "noname"
-            val projectName = NameDialog.show(name, "New Project", "Project Name") ?: return false
+            val projectName = NameDialog.show(name, "New Project", "Project Name") ?: return AddProjectResult.Cancelled
             val newProject = withContext(Dispatchers.IO) {
                 projectDb.registerProject(
                     projectName,
@@ -118,11 +132,11 @@ class ProjectListViewModel(val projectDb: ProjectDB, val application: Applicatio
                     file.getType() ?: "mp4",
                     null, null, 0
                 )
-            } ?: return false
+            } ?: return AddProjectResult.Failed()
             mProjectList.update { it + newProject }
             setCurrentProject(newProject)
         }
-        return true
+        return AddProjectResult.Succeeded
     }
 
     /** プロジェクトのプロパティ表示 */

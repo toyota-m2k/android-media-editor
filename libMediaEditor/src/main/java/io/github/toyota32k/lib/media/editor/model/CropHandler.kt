@@ -1,6 +1,7 @@
 package io.github.toyota32k.lib.media.editor.model
 
 import io.github.toyota32k.lib.player.model.IPlayerModel
+import io.github.toyota32k.utils.android.RefBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -26,13 +27,14 @@ open class CropHandler(val playerModel: IPlayerModel, croppable: Boolean, showCo
     override val maskViewModel: CropMaskViewModel = CropMaskViewModel()
     override val cropImageModel: CropImageModel = CropImageModel(maskViewModel)
 
+    private val resolutionKeeper = ResolutionKeeper()
     private val scope = CoroutineScope(playerModel.scope.coroutineContext + SupervisorJob(playerModel.scope.coroutineContext[Job]))
     init {
         // 表示中の画像・動画に合わせて、切り抜き・解像度変更の対象を更新する
         playerModel.shownBitmap.onEach { ref ->
             val bmp = ref?.takeIf { it.hasBitmap }
             canChangeResolution.value = bmp != null
-            cropImageModel.setSourceBitmap(bmp)
+            setSourceBitmap(bmp)
         }.launchIn(scope)
         playerModel.videoSize.onEach { size ->
             maskViewModel.updateCropFlow(size)
@@ -99,11 +101,35 @@ open class CropHandler(val playerModel: IPlayerModel, croppable: Boolean, showCo
         cropImageModel.bitmapScaler.resetResolution()
     }
 
+    /** 読み込み済みの画像の、いまの解像度（長辺の長さ）。変更されていなければ 0 */
+    private val actualResolution: Int
+        get() = cropImageModel.bitmapScaler.run { if (isDirty) longSideLength.value.roundToInt() else 0 }
+
+    private fun setSourceBitmap(bitmap: RefBitmap?) {
+        resolutionKeeper.onUnloading(actualResolution)
+        cropImageModel.setSourceBitmap(bitmap)
+        if (bitmap != null) {
+            applyResolution(resolutionKeeper.onLoaded(playerModel.currentSource.value))
+        }
+    }
+
+    private fun applyResolution(resolution: Int) {
+        cropImageModel.bitmapScaler.run {
+            longSideLength.value = if (resolution <= 0) orgLongSideLength.value else resolution.toFloat().coerceAtMost(orgLongSideLength.value)
+        }
+    }
+
     override var resolutionInt: Int
-        get() = if (playerModel.isCurrentSourcePhoto.value) 0 else cropImageModel.bitmapScaler.longSideLength.value.roundToInt()
+        get() {
+            val source = playerModel.currentSource.value?.takeIf { it.isPhoto } ?: return 0
+            return resolutionKeeper.get(source, actualResolution)
+        }
         set(value) {
-            if (playerModel.isCurrentSourcePhoto.value) {
-                cropImageModel.bitmapScaler.longSideLength.value = value.toFloat()
+            val source = playerModel.currentSource.value?.takeIf { it.isPhoto } ?: return
+            if (resolutionKeeper.isLoaded(source)) {
+                applyResolution(value)
+            } else {
+                resolutionKeeper.request(source, value)
             }
         }
 

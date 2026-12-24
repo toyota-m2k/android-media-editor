@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,6 +55,8 @@ class RealTimeBitmapScaler : IDisposable {
     }
     val isDirty:Boolean get() = longSideLength.value != orgLongSideLength.value
     var tryAgain = false
+    /** 元の画像を差し替えるたびに変わる値（longSideLength が前の画像と同じでも、作り直すため） */
+    private val sourceRevision = MutableStateFlow(0)
 
 
     fun setSource(sourceBitmap:RefBitmap?) {
@@ -72,6 +75,7 @@ class RealTimeBitmapScaler : IDisposable {
             scaledWidth = 0
             scaledHeight = 0
         }
+        sourceRevision.value++
     }
 
     fun resetResolution() {
@@ -94,7 +98,7 @@ class RealTimeBitmapScaler : IDisposable {
      */
     fun observeResolution(scope: CoroutineScope): IDisposable {
         val job = scope.launch {
-            longSideLength.collect {
+            combine(longSideLength, sourceRevision) { length, _ -> length }.collect {
                 deflateBitmap(it / orgLongSideLength.value)
             }
         }

@@ -3,6 +3,9 @@ package io.github.toyota32k.lib.media.editor.view
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -17,6 +20,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -24,6 +29,8 @@ import io.github.toyota32k.lib.media.editor.model.AspectMode
 import io.github.toyota32k.lib.media.editor.model.CropMaskGeometry
 import io.github.toyota32k.lib.media.editor.model.CropMaskHit
 import io.github.toyota32k.lib.media.editor.model.CropMaskViewModel
+import io.github.toyota32k.lib.media.editor.model.MaskCoreParams
+import kotlin.math.roundToInt
 
 /**
  * CropMaskView の色
@@ -53,6 +60,7 @@ object CropMaskDefaults {
 
 private val MIN_TOUCH_SIZE = 36.dp
 private val HANDLE_STROKE_WIDTH = 4.dp
+private val HANDLE_EXCLUSION_SIZE = 48.dp
 
 /**
  * 画像切り抜き用の矩形マスク。画像と同じ大きさ・位置に重ねて使う。
@@ -77,7 +85,7 @@ fun CropMaskView(
         if (requiredAspect != AspectMode.FREE) viewModel.adjustAspect()
     }
 
-    Canvas(
+    Box(
         modifier.pointerInput(viewModel, editable, padding) {
             if (!editable) return@pointerInput
             val pad = padding.toPx()
@@ -110,20 +118,49 @@ fun CropMaskView(
             }
         }
     ) {
-        val g = CropMaskGeometry(params, size.width, size.height, padding.toPx())
-        // 切り抜かれる範囲の外側
-        clipRect(g.sx, g.sy, g.ex, g.ey, ClipOp.Difference) {
-            drawRect(colors.mask, Offset(g.minX, g.minY), Size(g.viewWidth, g.viewHeight))
+        Canvas(Modifier.fillMaxSize()) {
+            val g = CropMaskGeometry(params, size.width, size.height, padding.toPx())
+            // 切り抜かれる範囲の外側
+            clipRect(g.sx, g.sy, g.ex, g.ey, ClipOp.Difference) {
+                drawRect(colors.mask, Offset(g.minX, g.minY), Size(g.viewWidth, g.viewHeight))
+            }
+            // 枠
+            drawRect(colors.frame, Offset(g.sx, g.sy), Size(g.ex - g.sx, g.ey - g.sy), style = Stroke(1.dp.toPx()))
+            // 四隅のハンドル
+            if (editable && g.padding > 0f) {
+                val strokeWidth = HANDLE_STROKE_WIDTH.toPx()
+                for (center in listOf(Offset(g.sx, g.sy), Offset(g.ex, g.sy), Offset(g.sx, g.ey), Offset(g.ex, g.ey))) {
+                    drawCircle(colors.handleFill, g.padding, center)
+                    drawCircle(colors.handleStroke, g.padding - strokeWidth / 2, center, style = Stroke(strokeWidth))
+                }
+            }
         }
-        // 枠
-        drawRect(colors.frame, Offset(g.sx, g.sy), Size(g.ex - g.sx, g.ey - g.sy), style = Stroke(1.dp.toPx()))
-        // 四隅のハンドル
-        if (editable && g.padding > 0f) {
-            val strokeWidth = HANDLE_STROKE_WIDTH.toPx()
-            for (center in listOf(Offset(g.sx, g.sy), Offset(g.ex, g.sy), Offset(g.sx, g.ey), Offset(g.ex, g.ey))) {
-                drawCircle(colors.handleFill, g.padding, center)
-                drawCircle(colors.handleStroke, g.padding - strokeWidth / 2, center, style = Stroke(strokeWidth))
+        if (editable) {
+            for (right in listOf(false, true)) for (bottom in listOf(false, true)) {
+                HandleGestureExclusion(params, padding, right, bottom)
             }
         }
     }
+}
+
+/**
+ * 画面端のハンドルのドラッグが、システムの「戻る」ジェスチャーにならないようにする。
+ * 除外できる高さは画面の片側につき 200dp までなので、ハンドルの周囲だけを除外する。
+ */
+@Composable
+private fun HandleGestureExclusion(params: MaskCoreParams, padding: Dp, right: Boolean, bottom: Boolean) {
+    Box(
+        Modifier
+            .layout { measurable, constraints ->
+                val g = CropMaskGeometry(params, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(), padding.toPx())
+                val size = HANDLE_EXCLUSION_SIZE.roundToPx()
+                val placeable = measurable.measure(Constraints.fixed(size, size))
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    val x = if (right) g.ex else g.sx
+                    val y = if (bottom) g.ey else g.sy
+                    placeable.place((x - size / 2f).roundToInt(), (y - size / 2f).roundToInt())
+                }
+            }
+            .systemGestureExclusion()
+    )
 }

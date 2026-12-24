@@ -34,6 +34,18 @@ class SliderPartitionTest {
     }
 
     @Test
+    fun spanIsShorterThanDuration() {
+        // 2～3分の動画では、既定の 3 分は選べない
+        val vm = SliderPartitionViewModel().apply { initWith(SliderPartition.create(150_000L)) }
+        assertEquals(SliderPartitionViewModel.CUSTOM, vm.presetSpan.value)
+        assertEquals(2 * min, vm.toSliderPartition().toModel()?.spanLength)
+        vm.customSpan.value = 3f
+        assertEquals(2 * min, vm.toSliderPartition().toModel()?.spanLength)
+        assertEquals(1 * min, viewModel(2, 3 * min).toSliderPartition().toModel()?.spanLength)
+        assertEquals(2 * min, viewModel(3, 3 * min).toSliderPartition().toModel()?.spanLength)
+    }
+
+    @Test
     fun reset() {
         assertFalse(viewModel(30, 3 * min).apply { reset = true }.toSliderPartition().enabled)
     }

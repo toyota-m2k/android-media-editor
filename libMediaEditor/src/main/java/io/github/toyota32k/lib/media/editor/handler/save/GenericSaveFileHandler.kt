@@ -250,13 +250,12 @@ open class GenericSaveFileHandler(
                 .videoStrategy(videoStrategy)
                 .audioStrategy(audioStrategy)
                 .keepHDR(task.keepHdr)
-                .brightness(task.brightness)
                 .trimming {
                     addRangesMs(sourceInfo.trimmingRanges)
                 }
                 .rotate(Rotation.relative(sourceInfo.rotation))
                 .crop(sourceInfo.cropRect)
-                .brightness(sourceInfo.brightness)
+                .brightness(sourceInfo.brightness ?: task.brightness)
                 .optimize(applicationContext, removeFreeAtom = true)
                 .build()
             val sink = task.progressSink

@@ -44,7 +44,7 @@ class TrialConvertHelper(
     val trimmedDuration:Long
         get() = calcTrimmedDuration(durationMs, trimmingRanges)
 
-    private suspend fun safeConvert(applicationContext: Context, limitDuration:Long, ranges: List<RangeMs>?, brightness:Float): File? {
+    private suspend fun safeConvert(applicationContext: Context, limitDuration:Long, ranges: List<RangeMs>, brightness:Float): File? {
         return awaitTaskCatching("ConvertHelper", null) {
             val trimFile = File(applicationContext.cacheDir ?: throw IllegalStateException("no cacheDir"), trimFileName)
             val processor = Processor()
@@ -58,7 +58,7 @@ class TrialConvertHelper(
                 .rotate(rotation)
                 .brightness(brightness)
                 .trimming {
-                    addRangesMs(ranges ?: trimmingRanges)
+                    addRangesMs(ranges)
                 }
                 .limitDuration(limitDuration)
                 .build()
@@ -96,68 +96,9 @@ class TrialConvertHelper(
         } catch (_:Throwable) {}
     }
 
-    /**
-     * 指定位置 (convertFrom) より後ろの総再生時間を計算する
-     */
-    private fun calcRemainingDurationAfter(convertFrom:Long, duration:Long):Long {
-        return trimmingRanges.fold(duration) { acc, range ->
-            val end = if (range.endMs==0L) duration else range.endMs
-            when {
-                end < convertFrom -> acc
-                range.startMs <= convertFrom -> acc + (end - convertFrom)
-                else -> acc + end - range.startMs
-            }
-        }
-    }
-
-    /**
-     * 開始位置(convertFrom)に合わせてthis.trimmingRangeを調整し、新しいTrimmingRanges配列を作成する。
-     */
-    private fun adjustTrimmingRangeWithPosition(convertFrom:Long, limitDuration:Long):List<RangeMs> {
-        // pos 以降の残り時間を計算
-        val remaining = calcRemainingDurationAfter(convertFrom, durationMs)
-        return if (remaining>=limitDuration) {
-            // 残り時間が十分ある場合は、posを起点とする TrimmingRanges配列を作成
-            trimmingRanges.fold(mutableListOf()) { acc, range ->
-                val end = if (range.endMs==0L) durationMs else range.endMs
-                when {
-                    end < convertFrom -> {}
-                    range.startMs <= convertFrom -> acc.add(RangeMs(convertFrom, end))
-                    else -> acc.add(range)
-                }
-                acc
-            }
-        } else {
-            // 残り時間が不足する場合は、
-            var total = 0L
-            mutableListOf<RangeMs>().also { list ->
-                for (range in trimmingRanges.reversed()) {
-                    val end = if (range.endMs == 0L) durationMs else range.endMs
-                    total += (end - range.startMs)
-                    if (total <= limitDuration) {
-                        list.add(0, range)
-                    } else {
-                        val remain = total - limitDuration
-                        if (remain > 1000) {
-                            list.add(0, RangeMs(end - remain, end))
-                        }
-                        break
-                    }
-                }
-            }
-        }
-    }
-
     suspend fun tryConvert(applicationContext: Context, convertFrom:Long, limitDuration:Long, brightness:Float): File? {
 //        assert(videoStrategy != null) { "tryConvert: videoStrategy is null" }
-        val duration = calcTrimmedDuration(durationMs, trimmingRanges)
-        val ranges = if (duration<=limitDuration) {
-            // トリミング後の再生時間が既定時間(limitDuration)に満たない場合は、convertFromは無視して先頭から
-            null
-        } else {
-            // convertFrom と limitDuration から、試行用の trimmingRanges 配列を作成する
-            adjustTrimmingRangeWithPosition(convertFrom, limitDuration)
-        }
+        val ranges = TrialRanges.calc(trimmingRanges, durationMs, convertFrom, limitDuration)
         return safeConvert(applicationContext, limitDuration, ranges, brightness)
     }
 

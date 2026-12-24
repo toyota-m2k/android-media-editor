@@ -24,9 +24,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -47,8 +44,6 @@ import io.github.toyota32k.lib.media.editor.view.AspectButton
 import io.github.toyota32k.lib.media.editor.view.CropMaskDefaults
 import io.github.toyota32k.lib.media.editor.view.CropMaskView
 import io.github.toyota32k.lib.media.editor.view.RefBitmapImage
-import io.github.toyota32k.media.editor.R
-import io.github.toyota32k.media.editor.compose.LabeledCheckbox
 import io.github.toyota32k.media.editor.compose.awaitTaskCatching
 import io.github.toyota32k.media.editor.dialog.WallpaperDialog.WallpaperViewModel
 import io.github.toyota32k.utils.android.RefBitmap
@@ -182,15 +177,12 @@ class SnapshotDialog(private val viewModel: SnapshotViewModel) : UtComposeDialog
     private fun Toolbar() {
         val sizeText by viewModel.sizeText.collectAsState("")
         val aspectMode by viewModel.maskViewModel.aspectMode.collectAsState()
-        // どこにも結び付いていないチェックボックス（View 版から）
-        var wallpaper by rememberSaveable { mutableStateOf(false) }
         val color = MaterialTheme.colorScheme.onSecondaryContainer
         CompositionLocalProvider(LocalContentColor provides color) {
             Row(
                 Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LabeledCheckbox(stringResource(R.string.wallpaper), wallpaper, { wallpaper = it })
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
                     Text(sizeText, Modifier.padding(4.dp).padding(end = 10.dp), style = MaterialTheme.typography.bodyMedium)
                 }
