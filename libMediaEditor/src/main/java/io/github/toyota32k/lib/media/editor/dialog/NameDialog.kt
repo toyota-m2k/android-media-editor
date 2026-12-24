@@ -1,27 +1,30 @@
 package io.github.toyota32k.lib.media.editor.dialog
 
-import android.os.Bundle
-import android.view.View
-import io.github.toyota32k.binder.editTextBinding
-import io.github.toyota32k.dialog.UtDialogEx
-import io.github.toyota32k.dialog.task.UtAndroidViewModel.Companion.createAndroidViewModel
-import io.github.toyota32k.dialog.task.UtDialogViewModel
-import io.github.toyota32k.dialog.task.UtImmortalTask
-import io.github.toyota32k.dialog.task.createViewModel
-import io.github.toyota32k.dialog.task.getViewModel
-import io.github.toyota32k.lib.media.editor.databinding.DialogNameBinding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.ViewModel
+import io.github.toyota32k.compose.dialog.UtComposeDialog
+import io.github.toyota32k.lib.media.editor.R
+import io.github.toyota32k.lib.media.editor.compose.awaitTaskCatching
 import kotlinx.coroutines.flow.MutableStateFlow
 
-class NameDialog : UtDialogEx() {
-    class NameDialogViewModel : UtDialogViewModel() {
+/**
+ * 名前を入力するダイアログ
+ */
+class NameDialog(private val viewModel: NameDialogViewModel) : UtComposeDialog() {
+    class NameDialogViewModel : ViewModel() {
         var title: String? = null
         var hint: String? = null
-        val name = MutableStateFlow<String>("")
+        val name = MutableStateFlow("")
     }
-    private val viewModel by lazy { getViewModel<NameDialogViewModel>() }
-    private lateinit var controls: DialogNameBinding
 
-    override fun preCreateBodyView() {
+    init {
         widthOption = WidthOption.LIMIT(300)
         heightOption = HeightOption.COMPACT
         title = viewModel.title ?: "Filename"
@@ -29,30 +32,26 @@ class NameDialog : UtDialogEx() {
         leftButtonType = ButtonType.CANCEL
     }
 
-    override fun createBodyView(savedInstanceState: Bundle?, inflater: IViewInflater): View {
-        controls = DialogNameBinding.inflate(inflater.layoutInflater)
-        if (viewModel.hint!=null) {
-            controls.nameText.hint = viewModel.hint
-        }
-        binder
-            .owner(this)
-            .editTextBinding(controls.nameText, viewModel.name)
-        return controls.root
+    @Composable
+    override fun Content() {
+        val name by viewModel.name.collectAsState()
+        OutlinedTextField(
+            value = name,
+            onValueChange = { viewModel.name.value = it },
+            placeholder = { Text(viewModel.hint ?: stringResource(R.string.name_hint)) },
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 
     companion object {
-        suspend fun show(initialName:String, title: String? = null, hint: String? = null): String? {
-            return UtImmortalTask.awaitTaskResultCatching(this::class.java.name, null) {
-                val vm = createViewModel<NameDialogViewModel> {
+        suspend fun show(initialName: String, title: String? = null, hint: String? = null): String? {
+            return awaitTaskCatching(NameDialog::class.java.name, null) {
+                val vm = createViewModel<NameDialogViewModel>().apply {
                     this.name.value = initialName
                     this.hint = hint
                     this.title = title
                 }
-                if (showDialog(taskName) { NameDialog() }.status.ok) {
-                    vm.name.value
-                } else {
-                    null
-                }
+                if (showDialog(NameDialog(vm)).status.ok) vm.name.value else null
             }
         }
     }

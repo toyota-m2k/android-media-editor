@@ -1,144 +1,122 @@
 package io.github.toyota32k.media.editor.dialog
 
-import android.os.Bundle
-import android.view.View
-import androidx.lifecycle.ViewModelProvider
-import io.github.toyota32k.binder.VisibilityBinding
-import io.github.toyota32k.binder.checkBinding
-import io.github.toyota32k.binder.command.LiteUnitCommand
-import io.github.toyota32k.binder.observe
-import io.github.toyota32k.binder.textBinding
-import io.github.toyota32k.binder.visibilityBinding
-import io.github.toyota32k.dialog.UtDialogEx
-import io.github.toyota32k.dialog.task.UtDialogViewModel
-import io.github.toyota32k.dialog.task.UtImmortalTask
-import io.github.toyota32k.dialog.task.UtImmortalTaskManager
-import io.github.toyota32k.dialog.task.createViewModel
-import io.github.toyota32k.dialog.task.immortalTaskContext
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.toyota32k.compose.dialog.UtComposeDialog
 import io.github.toyota32k.lib.media.editor.dialog.VideoPreviewDialog
+import io.github.toyota32k.lib.media.editor.model.AmeGlobal
 import io.github.toyota32k.lib.player.model.IChapter
 import io.github.toyota32k.media.editor.R
-import io.github.toyota32k.media.editor.databinding.DialogDetailMessageBinding
-import io.github.toyota32k.utils.lifecycle.ConstantLiveData
+import io.github.toyota32k.media.editor.compose.LabeledCheckbox
+import io.github.toyota32k.media.editor.compose.awaitTaskCatching
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
-class DetailMessageDialog : UtDialogEx() {
-    class DetailMessageViewModel : UtDialogViewModel() {
-        val label = MutableStateFlow("")
-        val message = MutableStateFlow("")
+/**
+ * メッセージと、必要に応じて詳細を表示するダイアログ
+ */
+class DetailMessageDialog(private val viewModel: DetailMessageViewModel) : UtComposeDialog() {
+    class DetailMessageViewModel : ViewModel() {
+        var label: String = ""
+            private set
+        var message: String = ""
+            private set
+        var targetUri: String? = null
+            private set
+        var chapters: List<IChapter>? = null
+            private set
         val detailMessage = MutableStateFlow<String?>(null)
         val showDetailMessage = MutableStateFlow(false)
-        var detailMessageRetriever: (suspend ()->String)? = null
-        var detailMessageRetrieved:Boolean = false
-        val detailMessageAvailable:Boolean get() = !detailMessage.value.isNullOrEmpty() ||  detailMessageRetriever!=null
 
-        var targetUri: String? = null
-        var chapters: List<IChapter>? = null
-        val commandPlay = LiteUnitCommand {
-            val targetUri = this.targetUri ?: return@LiteUnitCommand
-            launchSubTask {
-                VideoPreviewDialog.show(targetUri, "preview", chapters) { builder ->
-                    builder.enableSeekSmall(0,0)    // step by frame
-                    builder.enableSeekMedium(1000, 1000)
-                }
-            }
+        fun initialize(label: String, message: String, detailMessage: String?, targetUri: String?, chapters: List<IChapter>?) = apply {
+            this.label = label
+            this.message = message
+            this.detailMessage.value = detailMessage
+            this.targetUri = targetUri
+            this.chapters = chapters
         }
 
-        companion object {
-            fun create(taskName:String, label: String, message: String, detailMessage: String?, targetUri:String?, chapters: List<IChapter>?): DetailMessageViewModel {
-                return UtImmortalTaskManager.taskOf(taskName)?.task?.createViewModel<DetailMessageViewModel>()?.also {
-                    it.label.value = label
-                    it.message.value = message
-                    it.detailMessage.value = detailMessage
-                    it.detailMessageRetrieved = true
-                    it.targetUri = targetUri
-                    it.chapters = chapters
-                } ?: throw kotlin.IllegalStateException("no task")
-            }
-            fun createLazy(taskName:String, label: String, message: String, targetUri:String?, chapters: List<IChapter>?, retriever:suspend ()->String): DetailMessageViewModel {
-                return UtImmortalTaskManager.taskOf(taskName)?.task?.createViewModel<DetailMessageViewModel>()?.also {
-                    it.label.value = label
-                    it.message.value = message
-                    it.detailMessage.value = ""
-                    it.detailMessageRetrieved = false
-                    it.detailMessageRetriever = retriever
-                    it.targetUri = targetUri
-                    it.chapters = chapters
-                } ?: throw kotlin.IllegalStateException("no task")
-            }
-            fun instanceFor(dlg:DetailMessageDialog): DetailMessageViewModel {
-                return ViewModelProvider(dlg.immortalTaskContext, ViewModelProvider.NewInstanceFactory())[DetailMessageViewModel::class.java]
+        /** 時間がかかる詳細メッセージを取得する。取得できるまで、「Show Detail」は表示しない。 */
+        fun retrieveDetailMessage(retriever: suspend () -> String) = apply {
+            viewModelScope.launch {
+                try {
+                    detailMessage.value = retriever()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    AmeGlobal.logger.error(e)
+                }
             }
         }
     }
 
-    private val viewModel by lazy { DetailMessageViewModel.instanceFor(this) }
-    private lateinit var controls : DialogDetailMessageBinding
-
-    override fun preCreateBodyView() {
+    init {
         gravityOption = GravityOption.CENTER
         widthOption = WidthOption.LIMIT(400)
         heightOption = HeightOption.AUTO_SCROLL
         rightButtonType = ButtonType.CLOSE
-        if (viewModel.targetUri!=null) {
-            optionButtonType = ButtonType("Play", positive = true)
+        if (viewModel.targetUri != null) {
+            optionButtonType = ButtonType.custom("Play", positive = true)
         }
         optionButtonWithAccent = true
         cancellable = false
         noHeader = true
     }
 
-    override fun createBodyView(
-        savedInstanceState: Bundle?,
-        inflater: IViewInflater
-    ): View {
-        controls = DialogDetailMessageBinding.inflate(inflater.layoutInflater).apply {
-            if (!viewModel.detailMessageAvailable) {
-                checkShowDetail.visibility = View.GONE
+    /** Play ボタン：ダイアログは閉じずに、動画をプレビューする */
+    override fun onOptionButtonTapped() {
+        val targetUri = viewModel.targetUri ?: return
+        owner.launchSubTask {
+            VideoPreviewDialog.show(targetUri, "preview", viewModel.chapters) { builder ->
+                builder.enableSeekSmall(0, 0)    // step by frame
+                builder.enableSeekMedium(1000, 1000)
             }
-            binder
-                .textBinding(label, viewModel.label)
-                .textBinding(message, viewModel.message)
-                .textBinding(detailMessage, viewModel.detailMessage.map { it ?: ""})
-                .checkBinding(checkShowDetail, viewModel.showDetailMessage)
-                .visibilityBinding(checkShowDetail, viewModel.detailMessage.map { !it.isNullOrBlank() }, hiddenMode = VisibilityBinding.HiddenMode.HideByGone)
-                .visibilityBinding(detailMessage, viewModel.showDetailMessage)
-                .dialogOptionButtonVisibility(ConstantLiveData(viewModel.targetUri!=null))
-                .dialogOptionButtonCommand(viewModel.commandPlay)
-                .apply {
-                    if (!viewModel.detailMessageRetrieved) {
-                        observe(viewModel.showDetailMessage) {
-                            if (viewModel.detailMessageRetrieved) return@observe
-                            viewModel.detailMessageRetrieved = true
-                            val retriever = viewModel.detailMessageRetriever ?: return@observe
-                            viewModel.detailMessage.value = retriever()
-                        }
-                    }
-                }
         }
+    }
 
-        return controls.root
+    @Composable
+    override fun Content() {
+        val detailMessage by viewModel.detailMessage.collectAsState()
+        val showDetailMessage by viewModel.showDetailMessage.collectAsState()
+        Column(Modifier.fillMaxWidth()) {
+            Text(viewModel.label, Modifier.padding(bottom = 5.dp))
+            Text(viewModel.message, Modifier.padding(bottom = 5.dp))
+            if (!detailMessage.isNullOrBlank()) {
+                LabeledCheckbox(stringResource(R.string.show_detail), showDetailMessage, { viewModel.showDetailMessage.value = it })
+                if (showDetailMessage) {
+                    Text(detailMessage ?: "", Modifier.padding(top = 5.dp))
+                }
+            }
+        }
     }
 
     companion object {
-        suspend fun showMessage(label:String, message:String, detailMessage:String?, targetUri:String?, chapters: List<IChapter>?) {
-            UtImmortalTask.awaitTaskCatching(DetailMessageDialog::class.java.name, false) {
-                DetailMessageViewModel.create(taskName, label, message, detailMessage, targetUri, chapters)
-                showDialog(taskName) { DetailMessageDialog() }
+        private suspend fun show(initialize: DetailMessageViewModel.() -> Unit) {
+            awaitTaskCatching(DetailMessageDialog::class.java.name, Unit) {
+                val vm = createViewModel<DetailMessageViewModel>().apply(initialize)
+                showDialog(DetailMessageDialog(vm))
             }
         }
-        suspend fun showMessage(label:String, message:String, targetUri:String?, chapters: List<IChapter>?, retriever: suspend () -> String) {
-            UtImmortalTask.awaitTaskCatching(DetailMessageDialog::class.java.name, false) {
-                DetailMessageViewModel.createLazy(taskName, label, message, targetUri, chapters, retriever)
-                showDialog(taskName) { DetailMessageDialog() }
-            }
+
+        suspend fun showMessage(label: String, message: String, detailMessage: String?, targetUri: String?, chapters: List<IChapter>?) {
+            show { initialize(label, message, detailMessage, targetUri, chapters) }
         }
-        suspend fun showNoDetailMessage(label:String, message:String, targetUri:String?, chapters: List<IChapter>?) {
-            UtImmortalTask.awaitTaskCatching(DetailMessageDialog::class.java.name, false) {
-                DetailMessageViewModel.create(taskName, label, message, null, targetUri, chapters)
-                showDialog(taskName) { DetailMessageDialog() }
-            }
+        suspend fun showMessage(label: String, message: String, targetUri: String?, chapters: List<IChapter>?, retriever: suspend () -> String) {
+            show { initialize(label, message, null, targetUri, chapters).retrieveDetailMessage(retriever) }
+        }
+        suspend fun showNoDetailMessage(label: String, message: String, targetUri: String?, chapters: List<IChapter>?) {
+            show { initialize(label, message, null, targetUri, chapters) }
         }
     }
 }

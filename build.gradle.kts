@@ -6,4 +6,5 @@ plugins {
     // ksp のバージョンは、kotlin_version と同じ世代のものを指定する必要がある。
     // https://github.com/google/ksp/releases で確認する。
     alias(libs.plugins.devtool.ksp) apply false
+    alias(libs.plugins.kotlin.compose) apply false
 }

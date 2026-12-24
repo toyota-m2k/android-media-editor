@@ -1,351 +1,219 @@
 package io.github.toyota32k.media.editor.dialog
 
-import android.Manifest
+import android.app.Application
 import android.app.WallpaperManager
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.os.Bundle
 import android.util.Size
-import android.view.View
-import androidx.annotation.RequiresPermission
-import androidx.core.view.setPadding
-import androidx.lifecycle.lifecycleScope
-import io.github.toyota32k.binder.bitmapBinding
-import io.github.toyota32k.binder.clickBinding
-import io.github.toyota32k.binder.combinatorialVisibilityBinding
-import io.github.toyota32k.binder.command.LiteUnitCommand
-import io.github.toyota32k.binder.command.bindCommand
-import io.github.toyota32k.binder.observe
-import io.github.toyota32k.binder.onViewSizeChanged
-import io.github.toyota32k.binder.textBinding
-import io.github.toyota32k.dialog.UtDialogEx
-import io.github.toyota32k.dialog.task.UtDialogViewModel
-import io.github.toyota32k.dialog.task.UtImmortalTask
-import io.github.toyota32k.dialog.task.application
-import io.github.toyota32k.dialog.task.createViewModel
-import io.github.toyota32k.dialog.task.getViewModel
-import io.github.toyota32k.dialog.task.showConfirmMessageBox
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.AndroidViewModel
+import io.github.toyota32k.compose.dialog.UtComposeDialog
+import io.github.toyota32k.compose.dialog.showConfirmMessageBox
 import io.github.toyota32k.lib.media.editor.handler.AndroidMediaFile.safeSaveBitmap
 import io.github.toyota32k.lib.media.editor.handler.ExportFileProvider
 import io.github.toyota32k.lib.media.editor.handler.MediaFileProvider
+import io.github.toyota32k.lib.media.editor.model.AmeGlobal
 import io.github.toyota32k.lib.media.editor.model.CropMaskViewModel
 import io.github.toyota32k.lib.media.editor.model.MaskCoreParams
 import io.github.toyota32k.lib.media.editor.model.RealTimeBitmapScaler
-import io.github.toyota32k.lib.media.editor.view.EditorControlPanel
-import io.github.toyota32k.media.editor.databinding.DialogSnapshotBinding
-import io.github.toyota32k.media.editor.dialog.WallpaperDialog.WallpaperViewModel.FileStore
-import io.github.toyota32k.utils.Disposer
-import io.github.toyota32k.utils.android.FitMode
+import io.github.toyota32k.lib.media.editor.view.AspectButton
+import io.github.toyota32k.lib.media.editor.view.CropMaskDefaults
+import io.github.toyota32k.lib.media.editor.view.CropMaskView
+import io.github.toyota32k.lib.media.editor.view.RefBitmapImage
+import io.github.toyota32k.media.editor.R
+import io.github.toyota32k.media.editor.compose.LabeledCheckbox
+import io.github.toyota32k.media.editor.compose.awaitTaskCatching
+import io.github.toyota32k.media.editor.dialog.WallpaperDialog.WallpaperViewModel
 import io.github.toyota32k.utils.android.RefBitmap
-import io.github.toyota32k.utils.android.RefBitmapFlow
-import io.github.toyota32k.utils.android.UtFitter
-import io.github.toyota32k.utils.android.dp2px
-import io.github.toyota32k.utils.android.setLayoutSize
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import io.github.toyota32k.lib.media.editor.R as EditorR
 
-class SnapshotDialog : UtDialogEx() {
-    class SnapshotViewModel : UtDialogViewModel() {
-        var defaultFileName:String = "image"
-        lateinit var bitmapScaler: RealTimeBitmapScaler
-        val croppedBitmapFlow = RefBitmapFlow(null)
-        var cropBitmap: RefBitmap?
-            get() = croppedBitmapFlow.value
-            set(v) {
-                croppedBitmapFlow.value = v
-            }
-        val isCropped = croppedBitmapFlow.map { it != null }
-        val croppingNow = MutableStateFlow(true)
+/**
+ * スナップショットを切り抜いて、壁紙に設定、またはファイルに保存するダイアログ
+ */
+class SnapshotDialog(private val viewModel: SnapshotViewModel) : UtComposeDialog() {
+    class SnapshotViewModel(application: Application) : AndroidViewModel(application) {
+        var defaultFileName: String = "image"
+            private set
+        private val bitmapScaler = RealTimeBitmapScaler()
+        val bitmap get() = bitmapScaler.bitmap
         val maskViewModel = CropMaskViewModel()
-        private val cropFlows = maskViewModel.cropFlows
 
-        private val croppedSize =
-            combine(croppingNow, croppedBitmapFlow, cropFlows.cropWidth, cropFlows.cropHeight) { trimmingNow, cropped, w, h ->
-                if (trimmingNow) {
-                    "$w x $h"
-                } else if (cropped!=null) {
-                    "${cropped.width} x ${cropped.height}"
-                } else {
-                    null
-                }
-            }
-        private val baseSize by lazy {
-            bitmapScaler.bitmap.map {
-                if (it!=null) "${it.width} x ${it.height}" else ""
+        val sizeText = maskViewModel.cropFlows.run {
+            combine(cropWidth, cropHeight, bitmapScaler.bitmap) { w, h, bitmap ->
+                "$w x $h  (${if (bitmap != null) "${bitmap.width} x ${bitmap.height}" else ""})"
             }
         }
 
-        val sizeText by lazy {
-            combine(croppedSize, baseSize) { cropped, base ->
-                if (cropped!=null) {
-                    "$cropped  ($base)"
-                } else {
-                    base
-                }
-            }
-        }
-
-        private val disposer = Disposer()
-        fun setup(bitmap: RefBitmap, initialName:String, maskParams: MaskCoreParams?): SnapshotViewModel {
-            bitmapScaler = RealTimeBitmapScaler()
+        fun setup(bitmap: RefBitmap, initialName: String, maskParams: MaskCoreParams?) = apply {
             bitmapScaler.setSource(bitmap)
-            if (maskParams!=null) {
+            if (maskParams != null) {
                 maskViewModel.setParams(maskParams)
             }
             defaultFileName = initialName
-            maskViewModel.updateCropFlow(Size(bitmap.width,bitmap.height))
-            disposer.register(
-                croppedBitmapFlow,
-//                bitmapScaler.apply {start(viewModelScope)},
-//                bitmapScaler.bitmap.disposableObserve {
-//                    maskViewModel.enableCropFlow(it.width, it.height)
-//                }
-            )
-            return this
+            maskViewModel.updateCropFlow(Size(bitmap.width, bitmap.height))
         }
 
-//        fun crop(): Bitmap? {
-//            val src = bitmapScaler.bitmap.value ?: return null
-//            return maskViewModel.cropBitmap(src).also {
-//                cropBitmap = it
-//            }
-//        }
-//
-//        fun fix():Boolean {
-//            val bitmap = cropBitmap ?: bitmapScaler.bitmap.value ?: return false
-//            bitmapStore.detach(bitmap)
-//            result = CropResult(
-//                bitmap = bitmap,
-//                maskParams = maskViewModel.getParams()
-//            )
-//            return true
-//        }
-
-        @RequiresPermission(Manifest.permission.SET_WALLPAPER)
-        fun setWallpaper(bitmap: RefBitmap, setLockScreen: Boolean, setHomeScreen: Boolean, hintRect:Rect?):Boolean {
-            try {
-                val wallpaperManager = WallpaperManager.getInstance(application)
-                val flags = (if (setLockScreen) WallpaperManager.FLAG_LOCK else 0) or
-                        (if (setHomeScreen) WallpaperManager.FLAG_SYSTEM else 0)
-                if(flags == 0) return false
+        private fun setWallpaper(bitmap: RefBitmap, vm: WallpaperViewModel, hintRect: Rect?): Boolean {
+            return try {
+                val flags = (if (vm.lockScreen.value) WallpaperManager.FLAG_LOCK else 0) or
+                        (if (vm.homeScreen.value) WallpaperManager.FLAG_SYSTEM else 0)
+                if (flags == 0) return false
                 bitmap.use { bmp ->
-                    wallpaperManager.setBitmap(bmp, hintRect, true, flags)
+                    WallpaperManager.getInstance(getApplication()).setBitmap(bmp, hintRect, true, flags)
                 }
-                return true
+                true
             } catch (e: Throwable) {
-                logger.error(e)
-                return false
+                AmeGlobal.logger.error(e)
+                false
             }
         }
 
-        private suspend fun cropAndSaveBitmap(vm:WallpaperDialog.WallpaperViewModel, srcBitmap: RefBitmap):Boolean {
-            if (vm.target.value == WallpaperDialog.WallpaperViewModel.Target.WALLPAPER && vm.useCropHint.value) {
-                val cropRect = maskViewModel.cropRect(srcBitmap)
-                return setWallpaper(srcBitmap, vm.lockScreen.value, vm.homeScreen.value, cropRect.asRect)
-            }
-            return saveRawBitmap(vm, maskViewModel.cropBitmap(srcBitmap))
+        private suspend fun saveToFile(bitmap: RefBitmap, vm: WallpaperViewModel): Boolean {
+            val outputFile = when (vm.fileStore.value) {
+                WallpaperViewModel.FileStore.SAVE_FILE -> ExportFileProvider("")
+                WallpaperViewModel.FileStore.SAVE_IN_ALBUM -> MediaFileProvider("")
+            }.getOutputFile("image/jpeg", vm.displayName.value.ifBlank { defaultFileName }) ?: return false
+            return withContext(Dispatchers.IO) { outputFile.safeSaveBitmap(bitmap, Bitmap.CompressFormat.JPEG, 100) }
         }
 
-//        private suspend fun saveImageAsFile(bitmap:Bitmap, activity: MainActivity):Boolean? {
-//            val uri = activity.activityBrokers.createFilePicker.selectFile(defaultFileName, "image/jpeg") ?: return null
-//            return try {
-//                activity.contentResolver.openOutputStream(uri)?.use {
-//                    bitmap.compress(Bitmap.CompressFormat.JPEG, 100, it)
-//                    it.flush()
-//                    true
-//                } ?: false
-//            } catch(e:Exception) {
-//                false
-//            }
-//        }
-//
-        private suspend fun saveRawBitmap(vm:WallpaperDialog.WallpaperViewModel, bitmap: RefBitmap):Boolean {
-            return when (vm.target.value) {
-                WallpaperDialog.WallpaperViewModel.Target.WALLPAPER -> {
-                    setWallpaper(bitmap, vm.lockScreen.value, vm.homeScreen.value, null)
+        /**
+         * WallpaperDialog で選ばれた方法で保存する
+         * @return false: 保存できなかった（保存先の選択がキャンセルされた場合を含む）
+         */
+        suspend fun save(vm: WallpaperViewModel): Boolean {
+            // 保存が終わるまで、参照を保持する
+            val source = bitmapScaler.bitmap.value?.addRef() ?: throw IllegalStateException("no bitmap")
+            try {
+                val toWallpaper = vm.target.value == WallpaperViewModel.Target.WALLPAPER
+                val cropped = maskViewModel.isCropped.value
+                if (toWallpaper && cropped && vm.useCropHint.value) {
+                    // 切り抜かずに、範囲をヒントとして渡す
+                    return withContext(Dispatchers.IO) { setWallpaper(source, vm, maskViewModel.cropRect(source).asRect) }
                 }
-                WallpaperDialog.WallpaperViewModel.Target.FILE -> {
-                    val outputFile = when (vm.fileStore.value) {
-                        FileStore.SAVE_FILE -> ExportFileProvider("")
-                        FileStore.SAVE_IN_ALBUM -> MediaFileProvider("")
-                    }.getOutputFile("image/jpeg", defaultFileName) ?: return false
-                    outputFile.safeSaveBitmap(bitmap, Bitmap.CompressFormat.JPEG, 100)
-                }
-            }
-        }
-
-        val complete = LiteUnitCommand()
-
-        fun saveBitmap() {
-            val bitmap = cropBitmap ?: bitmapScaler.bitmap.value ?: throw IllegalStateException("no bitmap")
-            UtImmortalTask.launchTask("SnapshotDialog.saveBitmap") {
-                val vm = createViewModel<WallpaperDialog.WallpaperViewModel> { displayName.value = defaultFileName }
-                if (showDialog(WallpaperDialog::class.java.name) { WallpaperDialog() }.status.ok) {
-                    val saved = if (maskViewModel.isCropped.value) {
-                        cropAndSaveBitmap(vm, bitmap)
+                val target = (if (cropped) withContext(Dispatchers.IO) { maskViewModel.cropBitmap(source) } else source).addRef()
+                return try {
+                    if (toWallpaper) {
+                        withContext(Dispatchers.IO) { setWallpaper(target, vm, null) }
                     } else {
-                        saveRawBitmap(vm, bitmap)
+                        saveToFile(target, vm)
                     }
-                    if (!saved) {
-                        showConfirmMessageBox("Snapshot", "Failed to save snapshot")
-                    } else {
-                        complete.invoke()
-                    }
+                } finally {
+                    target.release()
                 }
+            } finally {
+                source.release()
             }
-
         }
 
         override fun onCleared() {
             super.onCleared()
-            disposer.dispose()
+            bitmapScaler.dispose()
         }
-
     }
 
-    override fun preCreateBodyView() {
+    init {
         cancellable = false
         heightOption = HeightOption.FULL
         widthOption = WidthOption.FULL
-//        noHeader = true
         title = "Snapshot"
         leftButtonType = ButtonType.CANCEL
         rightButtonType = ButtonType.OK
     }
-    private val viewModel: SnapshotViewModel by lazy { getViewModel() }
-    private lateinit var controls: DialogSnapshotBinding
 
-    override fun createBodyView(savedInstanceState: Bundle?, inflater: IViewInflater): View {
-        controls = DialogSnapshotBinding.inflate(inflater.layoutInflater, null, false)
-        controls.maskView.bindViewModel(binder, viewModel.maskViewModel)
-//        controls.image.setImageBitmap(viewModel.targetBitmap)
-        binder
-            .owner(this)
-            .textBinding(controls.sizeText, viewModel.sizeText)
-            .textBinding(controls.aspectButton, viewModel.maskViewModel.aspectMode.map { it.label })
-//            .visibilityBinding(controls.resolutionPanel, viewModel.deflating)
-//            .enableBinding(controls.memoryRead, viewModel.maskViewModel.memory.map { it!=null }, BoolConvert.Straight, alphaOnDisabled=0.4f)
-//            .dialogLeftButtonString(viewModel.trimmingNow.map { if(it) getString(R.string.cancel) else getString(R.string.reject) })
-//            .dialogRightButtonString(viewModel.trimmingNow.map { if(it) getString(R.string.crop) else getString(R.string.accept) })
-            .combinatorialVisibilityBinding(viewModel.isCropped) {
-                inverseGone(controls.image)
-                straightGone(controls.imagePreview)
-            }
-            .combinatorialVisibilityBinding(viewModel.croppingNow) {
-                straightGone(controls.maskView,controls.aspectButton, controls.maxButton,)
-//                inverseGone(optionButton!!)
-            }
-//            .apply {
-//                viewModel.bitmapScaler.bindToSlider(this, controls.resolutionSlider, controls.buttonMinus, controls.buttonPlus,
-//                    mapOf(480 to controls.button480, 720 to controls.button720, 1280 to controls.button1280, 1920 to controls.button1920))
-//            }
-            .clickBinding(controls.maxButton) {
-                viewModel.maskViewModel.resetCrop()
-                controls.maskView.invalidateIfNeed()
-            }
-            .clickBinding(controls.aspectButton) {
-                lifecycleScope.launch {
-                    val aspect = EditorControlPanel.popupAspectMenu(context, it, supportScreenAspect = true)
-                    if(aspect!=null) {
-                        viewModel.maskViewModel.aspectMode.value = aspect
-                    }
+    override suspend fun confirmToCompletePositive(): Boolean {
+        return owner.awaitSubTask {
+            val vm = createViewModel<WallpaperViewModel>().apply { displayName.value = viewModel.defaultFileName }
+            if (!showDialog(WallpaperDialog(vm)).status.ok) return@awaitSubTask false
+            viewModel.save(vm).also { saved ->
+                if (!saved) {
+                    showConfirmMessageBox("Snapshot", "Failed to save snapshot")
                 }
             }
-            .bindCommand(viewModel.complete) {
-                super.onPositive()
-            }
-//            .clickBinding(controls.memoryPlus) {
-//                viewModel.maskViewModel.pushMemory()
-//            }
-//            .clickBinding(controls.memoryRead) {
-//                controls.maskView.applyCropFromMemory()
-//            }
-//            .clickBinding(controls.resolutionButton) {
-//                viewModel.deflating.value = !viewModel.deflating.value
-//            }
-//            .clickBinding(optionButton!!) {
-//                viewModel.deflating.value = false
-//                viewModel.cropBitmap = null
-//                viewModel.trimmingNow.value = true
-//            }
-//            .clickBinding(leftButton) {
-//                if (viewModel.croppingNow.value) {
-//                    viewModel.croppingNow.value = false
-//                } else {
-//                    onNegative()
-//                }
-//            }
-//            .clickBinding(rightButton) {
-//                if (viewModel.croppingNow.value) {
-//                    // crop
-//                    viewModel.crop()
-//                    viewModel.croppingNow.value = false
-//                } else {
-//                    // accept --> detatch cropped bitmap to result
-//                    viewModel.fix()
-//                    onPositive()
-//                }
-//            }
-            .bitmapBinding(controls.imagePreview, viewModel.croppedBitmapFlow)
-            .observe(viewModel.bitmapScaler.bitmap) {
-                controls.image.setImageBitmap(it?.bitmapOrNull)
-                if (it!=null) {
-                    fitBitmap(it, controls.mainContainer.width, controls.mainContainer.height)
+        }
+    }
+
+    @Composable
+    override fun Content() {
+        Column(Modifier.fillMaxSize()) {
+            Toolbar()
+            val bitmap by viewModel.bitmap.collectAsState()
+            Box(Modifier.fillMaxWidth().weight(1f).padding(top = 5.dp), contentAlignment = Alignment.Center) {
+                val image = bitmap ?: return@Box
+                // 画像とマスクには同じ余白を付けて重ねる
+                Box(Modifier.aspectRatio(image.width.toFloat() / image.height)) {
+                    RefBitmapImage(image, null, Modifier.fillMaxSize().padding(CropMaskDefaults.handleRadius), ContentScale.FillBounds)
+                    CropMaskView(viewModel.maskViewModel, Modifier.fillMaxSize())
                 }
             }
-            .onViewSizeChanged(controls.mainContainer) { w, h ->
-                val bitmap = viewModel.bitmapScaler.bitmap.value ?: return@onViewSizeChanged
-                fitBitmap(bitmap, w, h)
+        }
+    }
+
+    @Composable
+    private fun Toolbar() {
+        val sizeText by viewModel.sizeText.collectAsState("")
+        val aspectMode by viewModel.maskViewModel.aspectMode.collectAsState()
+        // どこにも結び付いていないチェックボックス（View 版から）
+        var wallpaper by rememberSaveable { mutableStateOf(false) }
+        val color = MaterialTheme.colorScheme.onSecondaryContainer
+        CompositionLocalProvider(LocalContentColor provides color) {
+            Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LabeledCheckbox(stringResource(R.string.wallpaper), wallpaper, { wallpaper = it })
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+                    Text(sizeText, Modifier.padding(4.dp).padding(end = 10.dp), style = MaterialTheme.typography.bodyMedium)
+                }
+                AspectButton(
+                    aspectMode,
+                    onSelect = { viewModel.maskViewModel.aspectMode.value = it },
+                    modifier = Modifier.size(75.dp, 40.dp),
+                    color = color,
+                    supportScreenAspect = true,
+                )
+                IconButton(onClick = { viewModel.maskViewModel.resetCrop() }, modifier = Modifier.size(40.dp)) {
+                    Icon(painterResource(EditorR.drawable.ic_full), stringResource(EditorR.string.reset_crop))
+                }
             }
-            .observe(viewModel.croppingNow) { cropping->
-                controls.maskView.showHandle(cropping)
-                val padding = if (cropping) {
-                    context.dp2px(16)
-                } else 0
-                controls.maskView.setPadding(padding)
-                controls.imagePreview.setPadding(padding)
-                controls.image.setPadding(padding)
-            }
-
-        return controls.root
-    }
-
-    private fun fitBitmap(bitmap:RefBitmap, containerWidth:Int, containerHeight:Int) {
-//        val paddingHorizontal = controls.image.paddingLeft + controls.image.paddingRight
-//        val paddingVertical = controls.image.paddingTop + controls.image.paddingBottom
-        // image/image_preview/maskView には同じ padding が設定されている
-        // コンテナー領域から、そのpaddingを差し引いた領域内に、bitmapを最大表示したときのサイズを計算
-        val w = containerWidth // - paddingHorizontal
-        val h = containerHeight // - paddingVertical
-        val fitter = UtFitter(FitMode.Inside, w, h)
-        val size = fitter.fit(bitmap.width, bitmap.height).result.asSize
-        // bitmapのサイズに padding を加えたサイズを imageContainerにセットする。
-        controls.imageContainer.setLayoutSize(size.width, size.height)
-    }
-
-    override fun onDialogClosing() {
-        controls.image.setImageBitmap(null)
-        controls.imagePreview.setImageBitmap(null)
-        super.onDialogClosing()
-    }
-
-    override fun onPositive() {
-        // super.onPositive()
-        viewModel.saveBitmap()
+        }
     }
 
     companion object {
-        suspend fun showBitmap(
-            source: RefBitmap,
-            initialName: String,
-            maskParams: MaskCoreParams?=null) {
-            UtImmortalTask.awaitTaskCatching(this::class.java.name) {
-                createViewModel<SnapshotViewModel> { setup(source, initialName, maskParams) }
-                showDialog(taskName) { SnapshotDialog() }
+        suspend fun showBitmap(source: RefBitmap, initialName: String, maskParams: MaskCoreParams? = null) {
+            awaitTaskCatching(SnapshotDialog::class.java.name, Unit) {
+                val vm = createViewModel<SnapshotViewModel>().setup(source, initialName, maskParams)
+                showDialog(SnapshotDialog(vm))
             }
         }
     }
 }
-

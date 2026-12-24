@@ -1,28 +1,33 @@
 package io.github.toyota32k.lib.media.editor.dialog
 
 import android.app.Application
-import android.os.Bundle
-import android.view.View
-import androidx.annotation.IdRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import io.github.toyota32k.binder.BindingMode
-import io.github.toyota32k.binder.IIDValueResolver
-import io.github.toyota32k.binder.VisibilityBinding
-import io.github.toyota32k.binder.checkBinding
-import io.github.toyota32k.binder.command.LiteUnitCommand
-import io.github.toyota32k.binder.enableBinding
-import io.github.toyota32k.binder.radioGroupBinding
-import io.github.toyota32k.binder.sliderBinding
-import io.github.toyota32k.binder.textBinding
-import io.github.toyota32k.binder.visibilityBinding
-import io.github.toyota32k.dialog.UtDialogEx
-import io.github.toyota32k.dialog.task.UtAndroidViewModel
-import io.github.toyota32k.dialog.task.UtAndroidViewModel.Companion.createAndroidViewModel
-import io.github.toyota32k.dialog.task.UtImmortalTask
-import io.github.toyota32k.dialog.task.getViewModel
+import androidx.lifecycle.AndroidViewModel
+import io.github.toyota32k.compose.dialog.UtComposeDialog
+import io.github.toyota32k.compose.dialog.UtComposeTask
 import io.github.toyota32k.lib.media.editor.R
-import io.github.toyota32k.lib.media.editor.databinding.DialogSelectQualityBinding
+import io.github.toyota32k.lib.media.editor.compose.LabeledRadioButton
+import io.github.toyota32k.lib.media.editor.compose.awaitTaskCatching
 import io.github.toyota32k.lib.media.editor.model.TrialConvertHelper
 import io.github.toyota32k.lib.player.common.formatSize
 import io.github.toyota32k.media.lib.strategy.IVideoStrategy
@@ -30,89 +35,28 @@ import io.github.toyota32k.media.lib.strategy.PresetAudioStrategies
 import io.github.toyota32k.media.lib.strategy.PresetVideoStrategies
 import io.github.toyota32k.media.lib.strategy.PresetVideoStrategies.isValid
 import io.github.toyota32k.utils.TimeSpan
-import io.github.toyota32k.utils.lifecycle.ConstantLiveData
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.map
 import java.io.File
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 
-//object NoReEncodeStrategy : IVideoStrategy {
-//    override val sizeCriteria: VideoStrategy.SizeCriteria
-//        get() = throw UnsupportedOperationException("empty implementation")
-//    override val bitRate: MaxDefault
-//        get() = throw UnsupportedOperationException("empty implementation")
-//    override val frameRate: MaxDefault
-//        get() = throw UnsupportedOperationException("empty implementation")
-//    override val iFrameInterval: MinDefault
-//        get() = throw UnsupportedOperationException("empty implementation")
-//    override val colorFormat: ColorFormat
-//        get() = throw UnsupportedOperationException("empty implementation")
-//    override val bitRateMode: BitRateMode
-//        get() = throw UnsupportedOperationException("empty implementation")
-//    override val encoderType: VideoStrategy.EncoderType
-//        get() = throw UnsupportedOperationException("empty implementation")
-//
-//    override fun createOutputFormat(inputFormat: MediaFormat, metaData: MetaData, encoder: MediaCodec, renderOption: RenderOption): MediaFormat {
-//        throw UnsupportedOperationException("empty implementation")
-//    }
-//
-//    override fun derived(
-//        codec: Codec,
-//        profile: Profile,
-//        level: Level?,
-//        fallbackProfiles: Array<ProfileLv>?,
-//        sizeCriteria: VideoStrategy.SizeCriteria,
-//        bitRate: MaxDefault,
-//        frameRate: MaxDefault,
-//        iFrameInterval: MinDefault,
-//        colorFormat: ColorFormat?,
-//        bitRateMode: BitRateMode?,
-//        encoderType: VideoStrategy.EncoderType
-//    ): IVideoStrategy {
-//        throw UnsupportedOperationException("empty implementation")
-//    }
-//
-//    override val name: String
-//        get() = throw UnsupportedOperationException("empty implementation")
-//    override val codec: Codec
-//        get() = throw UnsupportedOperationException("empty implementation")
-//    override val profile: Profile
-//        get() = throw UnsupportedOperationException("empty implementation")
-//    override val maxLevel: Level
-//        get() = throw UnsupportedOperationException("empty implementation")
-//    override val fallbackProfiles: Array<ProfileLv>
-//        get() = throw UnsupportedOperationException("empty implementation")
-//
-//    override fun createEncoder(): MediaCodec {
-//        throw UnsupportedOperationException("empty implementation")
-//    }
-//}
-
-class SelectQualityDialog : UtDialogEx() {
-    enum class VideoQuality(@param:IdRes val id: Int, @param:StringRes val strId:Int, val strategy: IVideoStrategy) {
-        Highest(R.id.radio_highest, R.string.highest_quality, PresetVideoStrategies.InvalidStrategy),
-        High(R.id.radio_high, R.string.high_quality, PresetVideoStrategies.HEVC1080LowProfile),
-        Middle(R.id.radio_middle, R.string.middle_quality,PresetVideoStrategies.HEVC720Profile),
-        Low(R.id.radio_low, R.string.low_quality,PresetVideoStrategies.HEVC720LowProfile);
-        companion object {
-            fun valueOf(@IdRes id: Int): VideoQuality? {
-                return VideoQuality.entries.find { it.id == id }
-            }
-        }
-
-        object IDResolver : IIDValueResolver<VideoQuality> {
-            override fun id2value(id: Int): VideoQuality? = valueOf(id)
-            override fun value2id(v: VideoQuality): Int = v.id
-        }
+/**
+ * 動画の保存時に、画質・明るさ・HDR を選ぶダイアログ
+ */
+class SelectQualityDialog(private val viewModel: QualityViewModel) : UtComposeDialog() {
+    enum class VideoQuality(@param:StringRes val strId:Int, val strategy: IVideoStrategy) {
+        Highest(R.string.highest_quality, PresetVideoStrategies.InvalidStrategy),
+        High(R.string.high_quality, PresetVideoStrategies.HEVC1080LowProfile),
+        Middle(R.string.middle_quality, PresetVideoStrategies.HEVC720Profile),
+        Low(R.string.low_quality, PresetVideoStrategies.HEVC720LowProfile);
 
         fun estimateSize(duration:Long):Long? {
             return if (strategy.isValid) (strategy.bitRate.max + PresetAudioStrategies.AACDefault.bitRatePerChannel.max) * duration / 8000 else null // bytes
         }
     }
 
-    class QualityViewModel(application: Application) : UtAndroidViewModel(application) {
+    class QualityViewModel(application: Application) : AndroidViewModel(application) {
         private class TrialCache {
             private data class TrialType(val quality: VideoQuality, val keepHdr:Boolean, val brightnessIndex:Int) {
                 companion object {
@@ -226,68 +170,97 @@ class SelectQualityDialog : UtDialogEx() {
             }
         }
 
-        val testCommand = LiteUnitCommand {
-            if (!quality.value.strategy.isValid) return@LiteUnitCommand
-            UtImmortalTask.launchTask("testCommand") {
-                val workFile:File? = tryConvert(brightness, brightnessIndex.value.roundToInt())
-                if (workFile!=null) {
+        /**
+         * 現在の設定で、先頭（または現在位置から）10秒だけ変換し、結果をプレビューする
+         */
+        fun tryConvertAndPreview() {
+            if (!quality.value.strategy.isValid) return
+            UtComposeTask.launch("testCommand") {
+                val workFile = tryConvert(brightness, brightnessIndex.value.roundToInt())
+                if (workFile != null) {
                     VideoPreviewDialog.show(workFile.toUri().toString(), "preview")
                 }
             }
         }
     }
 
-    val viewModel by lazy { getViewModel<QualityViewModel>() }
-    lateinit var controls: DialogSelectQualityBinding
-
-    override fun preCreateBodyView() {
+    init {
         cancellable = false
         leftButtonType = ButtonType.CANCEL
         rightButtonType = ButtonType.DONE
-        optionButtonType = ButtonType("Try", true)
+        optionButtonType = ButtonType.custom("Try", true)
         optionButtonWithAccent = true
         gravityOption = GravityOption.CENTER
         widthOption = WidthOption.LIMIT(400)
         heightOption = HeightOption.AUTO_SCROLL
-        title = requireActivity().getString(R.string.video_quality)
-        enableFocusManagement()
-            .setInitialFocus(R.id.radio_high)
+        title = viewModel.getApplication<Application>().getString(R.string.video_quality)
     }
 
-    fun caFormatSize(bytes:Long):String {
-        return "ca ${formatSize(bytes)}"
+    override fun onOptionButtonTapped() {
+        viewModel.tryConvertAndPreview()
     }
 
+    @Composable
+    override fun Content() {
+        val quality by viewModel.quality.collectAsState()
+        val brightnessIndex by viewModel.brightnessIndex.collectAsState()
+        val sourceHdr by viewModel.sourceHdr.collectAsState()
+        val keepHdr by viewModel.keepHdr.collectAsState()
+        SideEffect { optionButtonEnabled = quality.strategy.isValid }
 
-    override fun createBodyView(savedInstanceState: Bundle?, inflater: IViewInflater): View {
-        controls = DialogSelectQualityBinding.inflate(inflater.layoutInflater)
-        return controls.root.also { _ ->
-            binder
-                .radioGroupBinding(controls.qualityGroup, viewModel.quality, VideoQuality.IDResolver)
-                .checkBinding(controls.checkKeepHdr, viewModel.keepHdr)
-                .visibilityBinding(controls.convertHdrGroup, viewModel.sourceHdr, hiddenMode = VisibilityBinding.HiddenMode.HideByGone)
-                .textBinding(controls.durationText, ConstantLiveData(viewModel.durationText))
-                .textBinding(controls.radioHighest, viewModel.estimatedSizes[VideoQuality.Highest]!!.map {"${getString(VideoQuality.Highest.strId)} ${caFormatSize(it)}"})
-                .textBinding(controls.radioHigh, viewModel.estimatedSizes[VideoQuality.High]!!.map {"${getString(VideoQuality.High.strId)}       ${caFormatSize(it)}"})
-                .textBinding(controls.radioMiddle, viewModel.estimatedSizes[VideoQuality.Middle]!!.map {"${getString(VideoQuality.Middle.strId)}       ${caFormatSize(it)}"})
-                .textBinding(controls.radioLow, viewModel.estimatedSizes[VideoQuality.Low]!!.map {"${getString(VideoQuality.Low.strId)}       ${caFormatSize(it)}"})
-                .dialogOptionButtonCommand(viewModel.testCommand)
-                .dialogOptionButtonEnable(viewModel.quality.map { it.strategy.isValid })
-                .sliderBinding(controls.sliderBrightness, viewModel.brightnessIndex,BindingMode.TwoWay)
-                .enableBinding(controls.radioHighest, viewModel.brightnessIndex.map { it==0f && viewModel.trialConvertHelper.cropRect==null })
+        Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.selectableGroup()) {
+                VideoQuality.entries.forEach { q ->
+                    val size by viewModel.estimatedSizes.getValue(q).collectAsState()
+                    LabeledRadioButton(
+                        "${stringResource(q.strId)}   ca ${formatSize(size)}",
+                        selected = quality == q,
+                        modifier = Modifier.fillMaxWidth(),
+                        // 明るさの変更や切り抜きには再エンコードが必要
+                        enabled = q != VideoQuality.Highest || (brightnessIndex == 0f && viewModel.trialConvertHelper.cropRect == null),
+                    ) { viewModel.quality.value = q }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.brightness))
+                Slider(
+                    value = brightnessIndex,
+                    // + 0f は -0.0 を 0.0 にするため
+                    onValueChange = { viewModel.brightnessIndex.value = it.roundToInt().toFloat() + 0f },
+                    valueRange = -5f..5f,
+                    steps = 9,
+                    modifier = Modifier.weight(1f).padding(start = 30.dp),
+                )
+            }
+            if (sourceHdr) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                        .toggleable(keepHdr, role = Role.Switch) { viewModel.keepHdr.value = it },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.keep_hdr), Modifier.weight(1f))
+                    Switch(checked = keepHdr, onCheckedChange = null)
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                Text(stringResource(R.string.duration_label))
+                Text(viewModel.durationText, Modifier.weight(1f).padding(start = 16.dp), textAlign = TextAlign.End)
+            }
         }
     }
 
     companion object {
         data class Result(val quality: VideoQuality, val keepHdr: Boolean, val brightness:Float)
         suspend fun show(hdr:Boolean, helper:TrialConvertHelper, pos:Long):Result? {
-            return UtImmortalTask.awaitTaskResultCatching(this::class.java.name, null) {
-                val vm = createAndroidViewModel<QualityViewModel>().apply {
+            return awaitTaskCatching(SelectQualityDialog::class.java.name, null) {
+                val vm = createViewModel<QualityViewModel>().apply {
                     setConvertHelper(helper)
                     sourceHdr.value = hdr
                     convertFrom = pos
                 }
-                if(showDialog(this.taskName) { SelectQualityDialog() }.status.positive) {
+                if(showDialog(SelectQualityDialog(vm)).status.positive) {
                     Result(vm.quality.value, vm.keepHdr.value, vm.brightness)
                 } else null
             }

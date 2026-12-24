@@ -2,7 +2,6 @@ package io.github.toyota32k.lib.media.editor.model
 
 import android.content.Context
 import android.graphics.Rect
-import com.google.common.primitives.Longs.min
 import io.github.toyota32k.lib.media.editor.dialog.SliderPartition
 import io.github.toyota32k.lib.media.editor.dialog.SliderPartitionDialog
 import io.github.toyota32k.lib.media.editor.handler.ExportFileProvider
@@ -25,6 +24,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import java.io.Closeable
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * EditorPlayerViewを使った、動画・画像編集のためのビューモデル総本山

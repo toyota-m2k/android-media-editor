@@ -1,11 +1,7 @@
 package io.github.toyota32k.lib.media.editor.model
 
 import android.graphics.Rect
-import android.widget.Button
 import androidx.lifecycle.LifecycleOwner
-import com.google.android.material.slider.Slider
-import io.github.toyota32k.binder.Binder
-import io.github.toyota32k.binder.command.IUnitCommand
 import io.github.toyota32k.lib.player.model.IChapter
 import io.github.toyota32k.lib.player.model.IChapterList
 import io.github.toyota32k.lib.player.model.IMediaSource
@@ -45,7 +41,7 @@ interface ICropHandler : IDisposable {
     // region External View Models
 
     val maskViewModel: CropMaskViewModel
-    var cropImageModel: CropImageModel
+    val cropImageModel: CropImageModel
 
     var resolutionInt: Int
 
@@ -109,35 +105,35 @@ interface ICropHandler : IDisposable {
 
     // region Commands (Cropping)
 
-    val commandBeginCrop: IUnitCommand
-    val commandCancelCrop: IUnitCommand
-    val commandCompleteCrop: IUnitCommand
-    val commandResetCrop: IUnitCommand
-    val commandSetCropToMemory: IUnitCommand
-    val commandRestoreCropFromMemory: IUnitCommand
+    /** 切り抜きを始める */
+    fun beginCrop()
+    /** 切り抜きをやめて、始める前の状態に戻す */
+    fun cancelCrop()
+    /** 切り抜きを確定する */
+    fun completeCrop()
+    /** 切り抜く範囲を画像全体に戻す */
+    fun resetCrop()
+    /** 切り抜く範囲を記憶する */
+    fun setCropToMemory()
+    /** 記憶した範囲を復元する */
+    fun restoreCropFromMemory()
 
     // endregion
 
     // region Commands (Resolution Changing)
 
-    val commandBeginResolutionChanging: IUnitCommand
-    val commandCompleteResolutionChanging: IUnitCommand
-    val commandCancelResolutionChanging: IUnitCommand
-    val commandResetResolution: IUnitCommand
+    /** 解像度の変更を始める */
+    fun beginResolutionChanging()
+    /** 解像度の変更を確定する */
+    fun completeResolutionChanging()
+    /** 解像度の変更をやめて、始める前の状態に戻す */
+    fun cancelResolutionChanging()
+    /** 元の解像度に戻す */
+    fun resetResolution()
 
     // endregion
 
     // region Methods
-
-    /**
-     * モデルにビューをバインドする
-     * @param binder バインダ
-     * @param slider 解像度調整用スライダー
-     * @param minus 解像度調整用マイナスボタン
-     * @param plus 解像度調整用プラスボタン
-     * @param presetButtons プリセット解像度(長辺ピクセル数：720,1920...) と、対応するボタンのマップ
-     */
-    fun bindView(binder: Binder, slider: Slider, minus: Button, plus: Button, presetButtons: Map<Int, Button>)
 
     /**
      * Cropping / ResolutionChanging モード中ならキャンセルする
@@ -191,13 +187,18 @@ interface IChapterEditorHandler {
 
     // region Commands
 
-    val commandAddChapter: IUnitCommand
-    val commandAddSkippedChapterBefore: IUnitCommand
-    val commandToggleSkipChapter: IUnitCommand
-    val commandRemoveChapterBefore: IUnitCommand
-    val commandRemoveChapterAfter: IUnitCommand
-    val commandUndoChapter: IUnitCommand
-    val commandRedoChapter: IUnitCommand
+    /** 現在位置にチャプターを追加する */
+    fun addChapter()
+    /** 現在位置にチャプターを追加し、その前の区間を無効化する */
+    fun addSkippedChapterBefore()
+    /** 現在位置を含む区間の有効・無効を切り替える */
+    fun toggleSkipChapter()
+    /** 現在位置の前のチャプターを削除する */
+    fun removeChapterBefore()
+    /** 現在位置の後ろのチャプターを削除する */
+    fun removeChapterAfter()
+    fun undoChapter()
+    fun redoChapter()
 
     // endregion
 

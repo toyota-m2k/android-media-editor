@@ -1,23 +1,15 @@
 package io.github.toyota32k.lib.media.editor.model
 
-import android.widget.Button
-import androidx.lifecycle.lifecycleScope
-import com.google.android.material.slider.Slider
-import io.github.toyota32k.binder.Binder
-import io.github.toyota32k.binder.BindingMode
-import io.github.toyota32k.binder.clickBinding
-import io.github.toyota32k.binder.enableBinding
-import io.github.toyota32k.binder.sliderBinding
 import io.github.toyota32k.utils.GenericDisposable
 import io.github.toyota32k.utils.IDisposable
-import io.github.toyota32k.utils.IUtPropOwner
 import io.github.toyota32k.utils.android.RefBitmap
 import io.github.toyota32k.utils.android.RefBitmapFlow
 import io.github.toyota32k.utils.android.RefBitmapHolder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -28,9 +20,22 @@ import kotlin.math.roundToInt
 /**
  * 画像の解像度変更操作用に、スケールされたビットマップをリアルタイムに生成するクラス
  */
-class RealTimeBitmapScaler : IUtPropOwner, IDisposable {
+class RealTimeBitmapScaler : IDisposable {
     companion object {
         const val MIN_LENGTH = 100f // px
+        private const val STEP = 8
+
+        /** 1 段階小さくする（8 の倍数に揃える） */
+        internal fun stepDown(length: Float): Float =
+            ((((length.roundToInt() + STEP - 1) / STEP) * STEP) - STEP).toFloat().coerceAtLeast(MIN_LENGTH)
+
+        /** 1 段階大きくする（8 の倍数に揃える。元のサイズは超えない） */
+        internal fun stepUp(length: Float, orgLength: Float): Float =
+            ((length.roundToInt() / STEP) * STEP + STEP).toFloat().coerceAtMost(orgLength)
+
+        /** 長辺 preset ピクセルに変更できるか */
+        internal fun isPresetAvailable(preset: Int, orgLength: Float): Boolean =
+            MIN_LENGTH * 2 < orgLength && orgLength.roundToInt() >= preset
     }
 
     var sourceBitmap:RefBitmap? by RefBitmapHolder()
@@ -39,7 +44,10 @@ class RealTimeBitmapScaler : IUtPropOwner, IDisposable {
     private val busy = AtomicBoolean(false)
     private var scaledWidth:Int = 0
     private var scaledHeight:Int = 0
-    private val orgLongSideLength = MutableStateFlow(MIN_LENGTH+1f)
+    private val mOrgLongSideLength = MutableStateFlow(MIN_LENGTH+1f)
+    /** 元の画像の長辺の長さ（変更できる解像度の上限） */
+    val orgLongSideLength: StateFlow<Float> = mOrgLongSideLength.asStateFlow()
+    /** 変更後の長辺の長さ */
     val longSideLength = MutableStateFlow(0f)
     val isResolutionChanged = longSideLength.map {
         it != orgLongSideLength.value
@@ -48,32 +56,18 @@ class RealTimeBitmapScaler : IUtPropOwner, IDisposable {
     var tryAgain = false
 
 
-//    private var enabled:Boolean = false
-//
-//    fun enable(scopeForDeflateNow: CoroutineScope?=null) {
-//        enabled = true
-//        if (scopeForDeflateNow!=null && sourceBitmap != null) {
-//            scopeForDeflateNow.launch {
-//                deflateBitmap(longSideLength.value / orgLongSideLength.value)
-//            }
-//        }
-//    }
-//    fun disable() {
-//        enabled = false
-//    }
-
     fun setSource(sourceBitmap:RefBitmap?) {
         if (this.sourceBitmap === sourceBitmap) return
 
         bitmap.value = sourceBitmap
         this.sourceBitmap = sourceBitmap
         if (sourceBitmap != null) {
-            orgLongSideLength.value = max(sourceBitmap.width, sourceBitmap.height).toFloat()
+            mOrgLongSideLength.value = max(sourceBitmap.width, sourceBitmap.height).toFloat()
             longSideLength.value = orgLongSideLength.value
             scaledWidth = sourceBitmap.width
             scaledHeight = sourceBitmap.height
         } else {
-            orgLongSideLength.value = MIN_LENGTH+1f
+            mOrgLongSideLength.value = MIN_LENGTH+1f
             longSideLength.value = 0f
             scaledWidth = 0
             scaledHeight = 0
@@ -84,9 +78,22 @@ class RealTimeBitmapScaler : IUtPropOwner, IDisposable {
         longSideLength.value = orgLongSideLength.value
     }
 
+    /** 1 段階小さくする */
+    fun decrease() {
+        longSideLength.value = stepDown(longSideLength.value)
+    }
 
-    private fun observeResolution(coroutineScope: CoroutineScope): IDisposable {
-        val job = coroutineScope.launch {
+    /** 1 段階大きくする */
+    fun increase() {
+        longSideLength.value = stepUp(longSideLength.value, orgLongSideLength.value)
+    }
+
+    /**
+     * longSideLength を監視して、解像度を変更した画像（bitmap）を作り続ける。
+     * scope がキャンセルされるか、戻り値を dispose するまで続く。
+     */
+    fun observeResolution(scope: CoroutineScope): IDisposable {
+        val job = scope.launch {
             longSideLength.collect {
                 deflateBitmap(it / orgLongSideLength.value)
             }
@@ -94,53 +101,32 @@ class RealTimeBitmapScaler : IUtPropOwner, IDisposable {
         return GenericDisposable { job.cancel() }
     }
 
-    fun bindView(binder: Binder, slider: Slider, minus: Button, plus: Button, presetButtons:Map<Int, Button>) {
-        slider.stepSize = 1f
-        val scope = binder.lifecycleOwner?.lifecycleScope ?: CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
-        // slider.valueTo = orgLongSideLength
-        slider.valueFrom = MIN_LENGTH
-        binder
-            .sliderBinding(view=slider, data=longSideLength, mode= BindingMode.TwoWay, min=null, max=orgLongSideLength)
-            .clickBinding(minus) {
-                val len = ((longSideLength.value.roundToInt()+7)/8)*8 - 8
-                longSideLength.value = len.toFloat().coerceAtLeast(MIN_LENGTH)
-            }
-            .clickBinding(plus) {
-                val len = (longSideLength.value.roundToInt()/8)*8 + 8
-                longSideLength.value = len.toFloat().coerceAtMost(orgLongSideLength.value)
-            }
-            .apply {
-                for ((k, v) in presetButtons) {
-                    clickBinding(v) {
-                        longSideLength.value = k.toFloat()
-                    }
-                    enableBinding(v, orgLongSideLength.map { MIN_LENGTH*2<it && it.roundToInt() >= k })
-                }
-            }
-            .add(observeResolution(scope))
-    }
-
     private suspend fun deflateBitmap(newScale:Float) {
-//        if (!enabled) {
-//            this.bitmap.mutable.value = null
-//            scaledWidth = 0
-//            scaledHeight = 0
-//            AmeGlobal.logger.debug("Scaler: longSideLength=${longSideLength.value}")
-//            return
-//        }
         val sourceBitmap = this.sourceBitmap?.takeIf { it.hasBitmap } ?: return
         if (!busy.getAndSet(true)) {
             var s = newScale
             try {
                 while (true) {
                     tryAgain = false
-                    val w = (sourceBitmap.width * s).toInt()
-                    val h = (sourceBitmap.height * s).toInt()
+                    val w = (sourceBitmap.width * s).toInt().coerceAtLeast(1)
+                    val h = (sourceBitmap.height * s).toInt().coerceAtLeast(1)
                     if (w != scaledWidth || h != scaledHeight) {
                         if (w == sourceBitmap.width && h == sourceBitmap.height) {
                             bitmap.value = sourceBitmap
                         } else {
-                            val bmp = withContext(Dispatchers.IO) { sourceBitmap.scale(w, h) }
+                            // 変換中に別の画像に切り替わっても recycle されないよう、変換が終わるまで参照を保持する
+                            val bmp = sourceBitmap.addRef().let {
+                                try {
+                                    withContext(Dispatchers.IO) { it.scale(w, h) }
+                                } finally {
+                                    it.release()
+                                }
+                            }
+                            if (this.sourceBitmap !== sourceBitmap) {
+                                // 変換中に別の画像に切り替わった
+                                bmp.use {}
+                                return
+                            }
                             bitmap.value = bmp
                         }
                         scaledWidth = w

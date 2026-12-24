@@ -1,6 +1,6 @@
 package io.github.toyota32k.lib.media.editor.handler.save
 
-import io.github.toyota32k.dialog.task.UtImmortalTask
+import io.github.toyota32k.lib.media.editor.compose.awaitTaskCatching
 import io.github.toyota32k.lib.media.editor.dialog.SelectQualityDialog
 import io.github.toyota32k.lib.media.editor.model.TrialConvertHelper
 import io.github.toyota32k.lib.media.editor.model.IVideoSourceInfo
@@ -20,7 +20,7 @@ class InteractiveVideoStrategySelector() : IVideoStrategyAndHdrSelector {
     override val brightness: Float
         get() = mBrightness
     override suspend fun getVideoStrategy(inputFile: IInputMediaFile, sourceInfo: IVideoSourceInfo): IVideoStrategy? {
-        return UtImmortalTask.awaitTaskResultCatching("SelectVideoStrategy", null) {
+        return awaitTaskCatching("SelectVideoStrategy", null) {
             val helper = TrialConvertHelper(inputFile,  true, Rotation(sourceInfo.rotation, true), sourceInfo.cropRect, sourceInfo.trimmingRanges, sourceInfo.durationMs)
             SelectQualityDialog.show(true, helper, sourceInfo.positionMs)?.run {
                 mKeepHdr = keepHdr

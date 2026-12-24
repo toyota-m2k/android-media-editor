@@ -2,9 +2,8 @@ package io.github.toyota32k.lib.media.editor.model
 
 import android.content.Context
 import android.graphics.Rect
-import io.github.toyota32k.dialog.task.UtImmortalTask
-import io.github.toyota32k.dialog.task.createViewModel
-import io.github.toyota32k.dialog.task.showConfirmMessageBox
+import io.github.toyota32k.compose.dialog.showConfirmMessageBox
+import io.github.toyota32k.lib.media.editor.compose.awaitTaskCatching
 import io.github.toyota32k.lib.media.editor.dialog.ProgressDialog
 import io.github.toyota32k.logger.UtLog
 import io.github.toyota32k.media.lib.io.IInputMediaFile
@@ -46,7 +45,7 @@ class TrialConvertHelper(
         get() = calcTrimmedDuration(durationMs, trimmingRanges)
 
     private suspend fun safeConvert(applicationContext: Context, limitDuration:Long, ranges: List<RangeMs>?, brightness:Float): File? {
-        return UtImmortalTask.awaitTaskResultCatching("ConvertHelper", null) {
+        return awaitTaskCatching("ConvertHelper", null) {
             val trimFile = File(applicationContext.cacheDir ?: throw IllegalStateException("no cacheDir"), trimFileName)
             val processor = Processor()
             val processorOptions = ConvertOptions.Builder()

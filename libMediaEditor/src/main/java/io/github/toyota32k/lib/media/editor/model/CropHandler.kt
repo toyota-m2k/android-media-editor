@@ -1,15 +1,15 @@
 package io.github.toyota32k.lib.media.editor.model
 
-import android.widget.Button
-import com.google.android.material.slider.Slider
-import io.github.toyota32k.binder.Binder
-import io.github.toyota32k.binder.command.IUnitCommand
-import io.github.toyota32k.binder.command.LiteUnitCommand
-import io.github.toyota32k.binder.observe
 import io.github.toyota32k.lib.player.model.IPlayerModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlin.math.roundToInt
 
 /**
@@ -23,25 +23,27 @@ open class CropHandler(val playerModel: IPlayerModel, croppable: Boolean, showCo
     override val resolutionChangingNow = MutableStateFlow(false)
     override val canChangeResolution = MutableStateFlow(false)
 
-    override val commandBeginCrop: IUnitCommand = LiteUnitCommand(::onBeginCrop)
-    override val commandResetCrop: IUnitCommand = LiteUnitCommand(::onResetCrop)
-    override val commandCancelCrop: IUnitCommand = LiteUnitCommand(::onCancelCrop)
-    override val commandCompleteCrop: IUnitCommand = LiteUnitCommand(::onCompleteCrop)
-    override val commandSetCropToMemory: IUnitCommand = LiteUnitCommand(::onSetCropToMemory)
-    override val commandRestoreCropFromMemory: IUnitCommand = LiteUnitCommand(::onRestoreCropFromMemory)
-
-    override val commandBeginResolutionChanging: IUnitCommand = LiteUnitCommand(::onBeginResolutionChanging)
-    override val commandResetResolution: IUnitCommand = LiteUnitCommand(::onResetResolutionChanging)
-    override val commandCancelResolutionChanging: IUnitCommand = LiteUnitCommand(::onCancelResolutionChanging)
-    override val commandCompleteResolutionChanging: IUnitCommand = LiteUnitCommand(::onCompleteResolutionChanging)
-
-
     override val maskViewModel: CropMaskViewModel = CropMaskViewModel()
-    override var cropImageModel: CropImageModel = CropImageModel(maskViewModel)
+    override val cropImageModel: CropImageModel = CropImageModel(maskViewModel)
+
+    private val scope = CoroutineScope(playerModel.scope.coroutineContext + SupervisorJob(playerModel.scope.coroutineContext[Job]))
+    init {
+        // 表示中の画像・動画に合わせて、切り抜き・解像度変更の対象を更新する
+        playerModel.shownBitmap.onEach { ref ->
+            val bmp = ref?.takeIf { it.hasBitmap }
+            canChangeResolution.value = bmp != null
+            cropImageModel.setSourceBitmap(bmp)
+        }.launchIn(scope)
+        playerModel.videoSize.onEach { size ->
+            maskViewModel.updateCropFlow(size)
+        }.launchIn(scope)
+        cropImageModel.bitmapScaler.observeResolution(scope)
+    }
 
     override val sizeText: Flow<String> = combine(playerModel.isCurrentSourcePhoto, playerModel.videoSize, maskViewModel.cropFlows.cropWidth, maskViewModel.cropFlows.cropHeight, cropImageModel.bitmapScaler.bitmap) { isPhoto, videoSize, width, height, bmp ->
-        if (isPhoto && bmp !=null) {
-            "$width x $height (${bmp.width} x ${bmp.height})"
+        val bitmap = bmp?.bitmapOrNull
+        if (isPhoto && bitmap !=null) {
+            "$width x $height (${bitmap.width} x ${bitmap.height})"
         } else if (videoSize!=null){
             "$width x $height (${videoSize.width} x ${videoSize.height})"
         } else ""
@@ -55,61 +57,45 @@ open class CropHandler(val playerModel: IPlayerModel, croppable: Boolean, showCo
     override val isResolutionChanged: Flow<Boolean> = combine(canChangeResolution, cropImageModel.isResolutionChanged) { canChange, isChanged -> canChange && isChanged }
     override val isDirty: Boolean get() = maskViewModel.isCropped.value || (canChangeResolution.value && cropImageModel.isDirty)
 
-    override fun bindView(binder: Binder, slider: Slider, minus: Button, plus: Button, presetButtons:Map<Int, Button>) {
-        binder
-            .observe(playerModel.shownBitmap) { bmp->
-                canChangeResolution.value = bmp!=null
-                cropImageModel.setSourceBitmap(bmp)
-            }
-            .observe(playerModel.videoSize) { size ->
-                maskViewModel.updateCropFlow(size)
-            }
-        cropImageModel.bindView(binder, slider, minus, plus, presetButtons)
-    }
-
     @Suppress("unused")
     fun setAspectMode(mode: AspectMode) {
-        cropAspectMode.value = mode
         maskViewModel.aspectMode.value = mode
     }
 
-    open fun onBeginCrop() {
+    override fun beginCrop() {
         if (!croppable.value) return
         isCroppingNow.value = true
         originalCropParam = maskViewModel.getParams()
     }
-    open fun onResetCrop() {
+    override fun resetCrop() {
         maskViewModel.resetCrop()
     }
-    open fun onCancelCrop() {
+    override fun cancelCrop() {
         maskViewModel.setParams(originalCropParam)
         isCroppingNow.value = false
     }
-    open fun onCompleteCrop() {
+    override fun completeCrop() {
         isCroppingNow.value = false
     }
-    open fun onSetCropToMemory() {
+    override fun setCropToMemory() {
         storedCropParams.value = maskViewModel.getParams().run { if (isIdentity) null else this }
     }
-    open fun onRestoreCropFromMemory() {
+    override fun restoreCropFromMemory() {
         maskViewModel.setParams(storedCropParams.value ?: return)
     }
-    var oldResolutionValue:Float = 0f
-    open fun onBeginResolutionChanging() {
+    private var oldResolutionValue:Float = 0f
+    override fun beginResolutionChanging() {
         oldResolutionValue = cropImageModel.bitmapScaler.longSideLength.value
         resolutionChangingNow.value = true
-//        cropImageModel.bitmapScaler.enable()
     }
-    open fun onCompleteResolutionChanging() {
+    override fun completeResolutionChanging() {
         resolutionChangingNow.value = false
-//        cropImageModel.bitmapScaler.disable()
     }
-    open fun onCancelResolutionChanging() {
+    override fun cancelResolutionChanging() {
         cropImageModel.bitmapScaler.longSideLength.value = oldResolutionValue
         resolutionChangingNow.value = false
-//        cropImageModel.bitmapScaler.disable()
     }
-    open fun onResetResolutionChanging() {
+    override fun resetResolution() {
         cropImageModel.bitmapScaler.resetResolution()
     }
 
@@ -123,17 +109,18 @@ open class CropHandler(val playerModel: IPlayerModel, croppable: Boolean, showCo
 
     override fun cancelMode(): Boolean {
         if (isCroppingNow.value) {
-            onCancelCrop()
+            cancelCrop()
             return true
         }
         if (resolutionChangingNow.value) {
-            onCancelResolutionChanging()
+            cancelResolutionChanging()
             return true
         }
         return false
     }
 
     override fun dispose() {
+        scope.cancel()
         cropImageModel.dispose()
     }
 }

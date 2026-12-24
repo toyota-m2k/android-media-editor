@@ -1,10 +1,10 @@
 package io.github.toyota32k.lib.media.editor.handler
 
 import androidx.documentfile.provider.DocumentFile
-import io.github.toyota32k.dialog.broker.IUtActivityBrokerStoreProvider
-import io.github.toyota32k.dialog.task.UtImmortalTask
-import io.github.toyota32k.dialog.task.UtImmortalTaskManager
-import io.github.toyota32k.dialog.task.showYesNoMessageBox
+import io.github.toyota32k.compose.dialog.createDocument
+import io.github.toyota32k.compose.dialog.openDocumentTree
+import io.github.toyota32k.compose.dialog.showYesNoMessageBox
+import io.github.toyota32k.lib.media.editor.compose.awaitTaskCatching
 import io.github.toyota32k.lib.media.editor.dialog.NameDialog
 import io.github.toyota32k.lib.media.editor.dialog.SaveOptionDialog
 import io.github.toyota32k.lib.media.editor.handler.save.VideoSaveResult
@@ -19,6 +19,7 @@ import io.github.toyota32k.media.lib.io.IOutputMediaFile
 import io.github.toyota32k.media.lib.io.toAndroidFile
 import io.github.toyota32k.media.lib.legacy.converter.ConvertResult
 import io.github.toyota32k.media.lib.processor.contract.IConvertResult
+import io.github.toyota32k.utils.UtLib
 import java.io.File
 
 object FileUtil {
@@ -69,28 +70,25 @@ object FileUtil {
      * ピッカーを表示して保存ファイルを選択
      */
     suspend fun selectFile(type: String, initialFileName: String): AndroidFile? {
-        val owner = UtImmortalTaskManager.mortalInstanceSource.getOwner()
-        val pickerProvider = owner.lifecycleOwner as? IUtActivityBrokerStoreProvider ?: owner.asActivity() as? IUtActivityBrokerStoreProvider ?: return null
-        val filePicker = pickerProvider.activityBrokers.createFilePicker
-        return filePicker.selectFile(initialFileName, type)?.toAndroidFile(owner.application)
+        return awaitTaskCatching("FileUtil.selectFile", null) {
+            createDocument(initialFileName, type)
+        }?.toAndroidFile(UtLib.applicationContext)
     }
 
     suspend fun selectDirectory(): DocumentFile? {
-        val owner = UtImmortalTaskManager.mortalInstanceSource.getOwner()
-        val context = owner.application
-        val pickerProvider = owner.lifecycleOwner as? IUtActivityBrokerStoreProvider ?: owner.asActivity() as? IUtActivityBrokerStoreProvider ?: return null
-        val picker = pickerProvider.activityBrokers.directoryPicker
-        val uri = picker.selectDirectory() ?: return null
-        return DocumentFile.fromTreeUri(context, uri)
+        val uri = awaitTaskCatching("FileUtil.selectDirectory", null) {
+            openDocumentTree()
+        } ?: return null
+        return DocumentFile.fromTreeUri(UtLib.applicationContext, uri)
     }
 
     fun createWorkFile(subFolder:String?=null, prefix:String="ame-", suffix:String=".mp4"):AndroidFile {
-        val owner = UtImmortalTaskManager.application
+        val context = UtLib.applicationContext
         val dir = if (!subFolder.isNullOrBlank()) {
-            File(owner.cacheDir, subFolder).apply {
+            File(context.cacheDir, subFolder).apply {
                 mkdirs()
             }
-        } else owner.cacheDir
+        } else context.cacheDir
         return File.createTempFile(prefix, suffix, dir).toAndroidFile()
     }
 
@@ -204,7 +202,7 @@ open class OverwriteFileProvider(val showConfirmMessage:Boolean=true, val workSu
             return getFallbackProvider()?.getOutputFile(mimeType, inputFile)
         }
         if (showConfirmMessage) {
-            val confirm = UtImmortalTask.awaitTaskResultCatching(this::class.java.name, false) {
+            val confirm = awaitTaskCatching(this::class.java.name, false) {
                 showYesNoMessageBox("Overwrite", "Are you sure to overwrite the file?")
             }
             if (!confirm) return null

@@ -1,116 +1,84 @@
 package io.github.toyota32k.lib.media.editor.dialog
 
-import android.os.Bundle
-import android.view.View
-import io.github.toyota32k.binder.IIDValueResolver
-import io.github.toyota32k.binder.clickBinding
-import io.github.toyota32k.binder.radioGroupBinding
-import io.github.toyota32k.binder.sliderBinding
-import io.github.toyota32k.binder.textBinding
-import io.github.toyota32k.dialog.UtDialogEx
-import io.github.toyota32k.dialog.task.UtDialogViewModel
-import io.github.toyota32k.dialog.task.UtImmortalTask
-import io.github.toyota32k.dialog.task.createViewModel
-import io.github.toyota32k.dialog.task.getViewModel
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.ViewModel
+import io.github.toyota32k.compose.dialog.UtComposeDialog
 import io.github.toyota32k.lib.media.editor.R
-import io.github.toyota32k.lib.media.editor.databinding.DialogSelectRangeBinding
+import io.github.toyota32k.lib.media.editor.compose.LabeledRadioButton
+import io.github.toyota32k.lib.media.editor.compose.awaitTaskCatching
 import io.github.toyota32k.lib.player.model.RangedPlayModel
 import io.github.toyota32k.utils.TimeSpan
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 data class SliderPartition(
-    val enabled:Boolean,
-    val duration:Long,
-    val span:Long) {
+    val enabled: Boolean,
+    val duration: Long,
+    val span: Long) {
     companion object {
         fun fromModel(model: RangedPlayModel?, duration: Long): SliderPartition {
-            return if (model!=null) SliderPartition( true, model.duration, model.spanLength) else create(duration)
+            return if (model != null) SliderPartition(true, model.duration, model.spanLength) else create(duration)
         }
         fun create(duration: Long): SliderPartition {
-            return SliderPartition( true, duration, 3)
+            return SliderPartition(true, duration, SliderPartitionDialog.DEFAULT_SPAN_MIN * 60 * 1000L)
         }
     }
     fun toModel(): RangedPlayModel? {
-        return if (enabled ) RangedPlayModel(duration, span) else null
+        return if (enabled) RangedPlayModel(duration, span) else null
     }
 }
 
-class SliderPartitionDialog: UtDialogEx() {
-    class SliderPartitionViewModel: UtDialogViewModel() {
-        object SpanResolver : IIDValueResolver<Int> {
-            override fun id2value(id: Int): Int? {
-                return when(id) {
-                    R.id.radio_span_3min -> 3
-                    R.id.radio_span_5min -> 5
-                    R.id.radio_span_10min -> 10
-                    else -> 0
-                }
-            }
-
-            override fun value2id(v: Int): Int {
-                return when(v) {
-                    3 -> R.id.radio_span_3min
-                    5 -> R.id.radio_span_5min
-                    10 -> R.id.radio_span_10min
-                    else -> R.id.radio_span_custom
-                }
-            }
-            fun isCustom(v:Int):Boolean {
-                return value2id(v) == R.id.radio_span_custom
-            }
-        }
-
+/**
+ * スライダーを分割して表示する（一部分だけを拡大して編集する）ときの、分割の長さを選ぶダイアログ
+ */
+class SliderPartitionDialog(private val viewModel: SliderPartitionViewModel) : UtComposeDialog() {
+    class SliderPartitionViewModel : ViewModel() {
         var reset = false
         var naturalDuration: Long = 0L
             private set
         val minSpan = 1 // min
-        val maxSpan get() = ((naturalDuration - minSpan)/60000).toInt().coerceAtLeast(minSpan+1)
-//        val enablePartialMode = MutableStateFlow(true)
-        val presetSpan = MutableStateFlow(3)
+        val maxSpan get() = ((naturalDuration - minSpan) / 60000).toInt().coerceAtLeast(minSpan + 1)
+
+        /** 3, 5, 10（分）。CUSTOM なら customSpan を使う */
+        val presetSpan = MutableStateFlow(DEFAULT_SPAN_MIN)
         val customSpan = MutableStateFlow(1f)
 
-        fun initWith(params:SliderPartition?) {
+        fun initWith(params: SliderPartition?) {
             if (params == null) return
             naturalDuration = params.duration
-//            enablePartialMode.value = params.enabled
-            val spanInMin = (params.span/60000f).toInt()
-            val id = SpanResolver.value2id(spanInMin)
-            if(id == R.id.radio_span_custom) {
-                customSpan.value = spanInMin.toFloat()
+            val spanInMin = (params.span / 60000L).toInt()
+            if (spanInMin in PRESETS) {
+                presetSpan.value = spanInMin
             } else {
-                presetSpan.value = spanInMin.coerceIn(minSpan, maxSpan)
+                presetSpan.value = CUSTOM
+                customSpan.value = spanInMin.coerceIn(minSpan, maxSpan).toFloat()
             }
         }
 
+        val spanInMin: Long get() = if (presetSpan.value == CUSTOM) customSpan.value.roundToLong() else presetSpan.value.toLong()
+
         fun toSliderPartition(): SliderPartition {
-            return SliderPartition(
-                !reset,
-                naturalDuration,
-                if(SpanResolver.isCustom(presetSpan.value)) customSpan.value.roundToLong()*60000 else presetSpan.value*60000L)
+            return SliderPartition(!reset, naturalDuration, spanInMin * 60000L)
         }
 
         companion object {
-            // 1 min
-//            fun createBy(task: IUtImmortalTask, currentParams: SplitParams): RangeModeViewModel {
-//                return UtImmortalViewModelHelper.createBy(
-//                    RangeModeViewModel::class.java,
-//                    task
-//                ).apply { initWith(currentParams) }
-//            }
-//
-//            fun instanceFor(dlg: SelectRangeDialog): RangeModeViewModel {
-//                return UtImmortalViewModelHelper.instanceFor(RangeModeViewModel::class.java, dlg)
-//            }
+            const val CUSTOM = 0
+            val PRESETS = listOf(3, 5, 10)
         }
     }
 
-    val viewModel: SliderPartitionViewModel by lazy { getViewModel() }
-    lateinit var controls: DialogSelectRangeBinding
-
-    override fun preCreateBodyView() {
+    init {
         draggable = true
         scrollable = true
         heightOption = HeightOption.AUTO_SCROLL
@@ -118,40 +86,55 @@ class SliderPartitionDialog: UtDialogEx() {
         gravityOption = GravityOption.CENTER
         leftButtonType = ButtonType.CANCEL
         rightButtonType = ButtonType.OK
-        setOptionButton("Reset", false)
+        optionButtonType = ButtonType.custom("Reset", false)
+        title = "Partial Edit -- ${TimeSpan(viewModel.naturalDuration).formatAuto()}"
     }
 
-    override fun createBodyView(savedInstanceState: Bundle?, inflater: IViewInflater): View {
-        title = "Partial Edit -- ${TimeSpan(viewModel.naturalDuration).formatAuto()}"
-        controls = DialogSelectRangeBinding.inflate(inflater.layoutInflater)
-        controls.spanSlider.valueTo = viewModel.maxSpan.toFloat()
-        controls.spanSlider.valueFrom = viewModel.minSpan.toFloat()
-        controls.spanSlider.setLabelFormatter {
-            "${it.roundToInt()} min"
-        }
-        binder
-            .radioGroupBinding(controls.radioSpanSelection, viewModel.presetSpan, SliderPartitionViewModel.SpanResolver)
-            .textBinding(controls.spanValue, combine(viewModel.presetSpan, viewModel.customSpan) { p, c ->
-                if (p == 0) "${c.roundToLong()} min" else "$p min"
-            })
-            .sliderBinding(controls.spanSlider, viewModel.customSpan)
-            .clickBinding(optionButton!!) {
-                viewModel.reset = true
-                onPositive()
+    override fun onOptionButtonTapped() {
+        viewModel.reset = true
+        onPositive()
+    }
+
+    @Composable
+    override fun Content() {
+        val preset by viewModel.presetSpan.collectAsState()
+        val custom by viewModel.customSpan.collectAsState()
+        Column(Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.label_part_span))
+            Column(Modifier.selectableGroup()) {
+                listOf(
+                    3 to R.string.span_3_min,
+                    5 to R.string.span_5_min,
+                    10 to R.string.span_10_min,
+                    SliderPartitionViewModel.CUSTOM to R.string.span_custom,
+                ).forEach { (value, label) ->
+                    LabeledRadioButton(stringResource(label), preset == value) { viewModel.presetSpan.value = value }
+                }
             }
-        return controls.root
+            Text(
+                if (preset == SliderPartitionViewModel.CUSTOM) "${custom.roundToInt()} min" else "$preset min",
+                modifier = Modifier.align(Alignment.End),
+            )
+            val min = viewModel.minSpan
+            val max = viewModel.maxSpan
+            Slider(
+                value = custom,
+                onValueChange = { viewModel.customSpan.value = it.roundToInt().toFloat() },
+                valueRange = min.toFloat()..max.toFloat(),
+                // steps は両端を除いた目盛りの数。長い動画では目盛りだらけになるので、値の丸めだけで済ませる
+                steps = (max - min - 1).let { if (it <= 60) it else 0 },
+            )
+        }
     }
 
     companion object {
-        const val MIN_DURATION = 60*2*1000L     // 2分以上ないとSliderが作れない
+        const val MIN_DURATION = 60 * 2 * 1000L     // 2分以上ないとSliderが作れない
+        internal const val DEFAULT_SPAN_MIN = 3
+
         suspend fun show(currentParams: SliderPartition?): SliderPartition? {
-            return UtImmortalTask.awaitTaskResultCatching(this::class.java.name, null) {
-                val vm = createViewModel<SliderPartitionViewModel> { initWith(currentParams) }
-                if(showDialog(taskName) { SliderPartitionDialog() }.status.ok) {
-                    vm.toSliderPartition()
-                } else {
-                    null
-                }
+            return awaitTaskCatching(SliderPartitionDialog::class.java.name, null) {
+                val vm = createViewModel<SliderPartitionViewModel>().apply { initWith(currentParams) }
+                if (showDialog(SliderPartitionDialog(vm)).status.ok) vm.toSliderPartition() else null
             }
         }
     }

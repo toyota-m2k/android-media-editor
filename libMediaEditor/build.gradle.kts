@@ -2,6 +2,7 @@ import com.android.build.api.dsl.LibraryExtension
 
 plugins {
     alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.compose)
     id("maven-publish")
 }
 
@@ -11,8 +12,8 @@ version="1.0"
 configure<LibraryExtension> {
     namespace = "io.github.toyota32k.lib.media.editor"
     compileSdk {
-        version = release(37)
-        compileSdkMinor = 1
+        // Compose 1.13 は 37.1 以上を要求する。"compileSdkMinor = 1" は効かず 37.0 のままになるため、minorApiLevel で指定する。
+        version = release(37) { minorApiLevel = 1 }
     }
 
     defaultConfig {
@@ -29,7 +30,7 @@ configure<LibraryExtension> {
         }
     }
     buildFeatures {
-        viewBinding = true
+        compose = true
         buildConfig = true
     }
 
@@ -51,18 +52,19 @@ kotlin {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.appcompat)
-    implementation(libs.material)
     implementation(libs.androidx.media3.exoplayer)
-    implementation(libs.androidx.media3.ui)
     implementation(libs.androidx.documentfile)
 
     implementation(libs.android.logger)
     implementation(libs.android.utilities)
-    implementation(libs.android.viewex)
-    implementation(libs.android.binding)
-    implementation(libs.android.dialog)
-    implementation(libs.android.media.player)
+    // UtComposeDialog, PlayerControllerModel, Modifier などを公開 API で使うため api
+    api(libs.android.compose.dialog)
+    api(libs.android.media.player.compose)
+    api(platform(libs.androidx.compose.bom))
+    api(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.material3)
+    debugImplementation(libs.androidx.compose.ui.tooling)
+    implementation(libs.android.compose.util)
     implementation(libs.android.media.processor)
 
     testImplementation(libs.junit)

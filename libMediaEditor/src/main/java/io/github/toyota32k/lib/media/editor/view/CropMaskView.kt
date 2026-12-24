@@ -1,263 +1,129 @@
 package io.github.toyota32k.lib.media.editor.view
 
-import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.graphics.drawable.Drawable
-import android.util.AttributeSet
-import android.view.MotionEvent
-import android.view.View
-import androidx.core.graphics.drawable.toDrawable
-import io.github.toyota32k.binder.Binder
-import io.github.toyota32k.binder.observe
-import io.github.toyota32k.lib.media.editor.R
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.toyota32k.lib.media.editor.model.AspectMode
+import io.github.toyota32k.lib.media.editor.model.CropMaskGeometry
+import io.github.toyota32k.lib.media.editor.model.CropMaskHit
 import io.github.toyota32k.lib.media.editor.model.CropMaskViewModel
-import io.github.toyota32k.utils.android.StyledAttrRetriever
-import io.github.toyota32k.utils.android.dp
-import io.github.toyota32k.utils.android.dp2px
-import io.github.toyota32k.utils.android.getLayoutHeight
-import io.github.toyota32k.utils.android.getLayoutWidth
-import kotlinx.coroutines.flow.combine
 
 /**
- * 画像切り抜き用の矩形マスクビュー
+ * CropMaskView の色
+ * @param mask 切り抜かれる範囲の外側を覆う色
+ * @param frame 切り抜かれる範囲の枠
  */
-class CropMaskView@JvmOverloads constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0)
-    : View(context, attrs, defStyleAttr) {
-    private lateinit var maskDrawable: Drawable // = 0x50FFFFFF.toDrawable()
-    private lateinit var linePaint:Paint
-    private val clearPaint = Paint().apply {
-        xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-    }
-    private lateinit var handleFillPaint: Paint
-    private lateinit var handleStrokePaint:Paint
-    private var showHandle:Boolean = false
+@Immutable
+data class CropMaskColors(
+    val mask: Color,
+    val frame: Color,
+    val handleFill: Color,
+    val handleStroke: Color,
+)
 
-    fun showHandle(sw:Boolean) {
-        if (showHandle!=sw) {
-            showHandle = sw
-            this.isClickable = sw
-            invalidate()
-        }
-    }
+object CropMaskDefaults {
+    /** 四隅のハンドルの半径。マスクの周囲に、この余白を取る */
+    val handleRadius: Dp = 16.dp
 
-    fun setViewAttributes(sar: StyledAttrRetriever) {
-        maskDrawable = sar.getDrawableWithAlphaOnFallback(R.styleable.MediaEditor_ameCropMaskColor, com.google.android.material.R.attr.colorOnSurface, Color.WHITE, 0xB0)
-        showHandle = sar.sa.getBoolean(R.styleable.MediaEditor_ameShowHandle, true)
+    @Composable
+    fun colors(
+        mask: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0xB0 / 255f),
+        frame: Color = MaterialTheme.colorScheme.onSurface,
+        handleFill: Color = MaterialTheme.colorScheme.primary,
+        handleStroke: Color = MaterialTheme.colorScheme.primaryContainer,
+    ) = CropMaskColors(mask, frame, handleFill, handleStroke)
+}
 
-        this.isClickable = showHandle
+private val MIN_TOUCH_SIZE = 36.dp
+private val HANDLE_STROKE_WIDTH = 4.dp
 
-        linePaint =  Paint().apply {
-            style = Paint.Style.STROKE
-            color = sar.getColor(R.styleable.MediaEditor_ameCropMaskColor, com.google.android.material.R.attr.colorOnSurface, Color.WHITE)
-            strokeWidth = context.dp2px(1f)
-        }
-        handleFillPaint = Paint().apply {
-            style = Paint.Style.FILL
-            color = sar.getColor(R.styleable.MediaEditor_ameHandleFillColor, androidx.appcompat.R.attr.colorPrimary, Color.YELLOW)
-        }
-        handleStrokePaint = Paint().apply {
-            style = Paint.Style.STROKE
-            color = sar.getColor(R.styleable.MediaEditor_ameHandleStrokeColor, com.google.android.material.R.attr.colorPrimaryContainer, Color.BLUE)
-            strokeWidth = sar.getDimensionPixelSize(R.styleable.MediaEditor_ameHandleStrokeWidth, 4.dp).toFloat()
-            isAntiAlias = true
-        }
-    }
+/**
+ * 画像切り抜き用の矩形マスク。画像と同じ大きさ・位置に重ねて使う。
+ *
+ * @param padding 周囲の余白（＝四隅のハンドルの半径）。重ねる画像にも同じ余白を付けること。
+ * @param editable true なら四隅にハンドルを表示し、ドラッグで範囲を変えられる。false ならマスクを表示するだけ。
+ */
+@Composable
+fun CropMaskView(
+    viewModel: CropMaskViewModel,
+    modifier: Modifier = Modifier,
+    editable: Boolean = true,
+    padding: Dp = CropMaskDefaults.handleRadius,
+    colors: CropMaskColors = CropMaskDefaults.colors(),
+) {
+    val params by viewModel.maskParams.collectAsStateWithLifecycle()
+    val aspectMode by viewModel.aspectMode.collectAsStateWithLifecycle()
 
-    @Suppress("unused")
-    fun setMaskDrawable(drawable: Drawable) {
-        maskDrawable = drawable
-        invalidate()
-    }
-
-    private fun setCropMaskViewAttributes(sarForEditor:StyledAttrRetriever) {
-        setViewAttributes(sarForEditor)
+    // 縦横比が選ばれたら、いまのマスクをその縦横比に合わせる
+    val requiredAspect = if (editable) aspectMode else AspectMode.FREE
+    LaunchedEffect(viewModel, requiredAspect) {
+        if (requiredAspect != AspectMode.FREE) viewModel.adjustAspect()
     }
 
-    override fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
-        viewModel?.setViewDimension(getLayoutWidth(), getLayoutHeight(), left)
-        super.setPadding(left, top, right, bottom)
-    }
-
-    init {
-        StyledAttrRetriever(context, attrs, R.styleable.MediaEditor, defStyleAttr,0).use { sarForEditor ->
-            setCropMaskViewAttributes(sarForEditor)
-        }
-        this.background = Color.TRANSPARENT.toDrawable()
-    }
-
-    var viewModel: CropMaskViewModel? = null
-
-    fun bindViewModel(binder: Binder, vm: CropMaskViewModel) {
-        viewModel = vm
-        vm.setViewDimension(getLayoutWidth(), getLayoutHeight(), paddingStart)
-        vm.clearDirty { invalidate() }
-        binder.observe((combine(vm.aspectMode, vm.isCroppingNow) { mode, cropping-> if (cropping) mode else AspectMode.FREE })) {
-            if (it!= AspectMode.FREE && vm.viewSizeAvailable) {
-                vm.moveRightBottom(vm.maskEx, vm.maskEy)
-                vm.clearDirty { invalidate() }
-            }
-        }
-    }
-
-    fun invalidateIfNeed() {
-        viewModel?.apply {
-            clearDirty { invalidate() }
-        }
-    }
-
-    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        super.onLayout(changed, left, top, right, bottom)
-        val w = right - left
-        val h = bottom - top
-        viewModel?.let { vm->
-            if (vm.rawViewWidth!=w || vm.rawViewHeight!=h) {
-                vm.setViewDimension(w, h, paddingStart)
-                vm.clearDirty { invalidate() }
-            }
-        }
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val vm = viewModel ?: return
-        val saveCount = canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null)
-        maskDrawable.setBounds(vm.padding, vm.padding, width-vm.padding, height-vm.padding)
-        maskDrawable.draw(canvas)
-
-        canvas.drawRect(vm.maskSx, vm.maskSy, vm.maskEx, vm.maskEy, clearPaint)
-        canvas.restoreToCount(saveCount)
-
-        // mask の枠を描く
-        canvas.drawRect(vm.maskSx, vm.maskSy, vm.maskEx, vm.maskEy, linePaint)
-
-        if (vm.padding>0 && showHandle) {
-
-            // mask の四隅にハンドルを描く
-            val handleSize = vm.padding * 2f
-            // 左上
-            canvas.drawCircle(vm.maskSx, vm.maskSy, handleSize / 2, handleFillPaint)
-            canvas.drawCircle(vm.maskSx, vm.maskSy, (handleSize - handleStrokePaint.strokeWidth) / 2, handleStrokePaint)
-            // 右上
-            canvas.drawCircle(vm.maskEx, vm.maskSy, handleSize / 2, handleFillPaint)
-            canvas.drawCircle(vm.maskEx, vm.maskSy, (handleSize - handleStrokePaint.strokeWidth) / 2, handleStrokePaint)
-            // 左下
-            canvas.drawCircle(vm.maskSx, vm.maskEy, handleSize / 2, handleFillPaint)
-            canvas.drawCircle(vm.maskSx, vm.maskEy, (handleSize - handleStrokePaint.strokeWidth) / 2, handleStrokePaint)
-            // 右下
-            canvas.drawCircle(vm.maskEx, vm.maskEy, handleSize / 2, handleFillPaint)
-            canvas.drawCircle(vm.maskEx, vm.maskEy, (handleSize - handleStrokePaint.strokeWidth) / 2, handleStrokePaint)
-        }
-    }
-
-    enum class HitResult {
-        None,
-        LeftTop,
-        RightTop,
-        LeftBottom,
-        RightBottom,
-        Move
-    }
-
-    inner class DragState {
-        var hit: HitResult = HitResult.None
-        private fun hitTest(x:Float, y:Float): HitResult {
-            val vm = viewModel ?: return HitResult.None
-            val handleSize = (vm.padding*2f).coerceAtLeast(context.dp2px(36f))
-            return when {
-                // 左上
-                (x in (vm.maskSx-handleSize)..(vm.maskSx+handleSize) && y in (vm.maskSy-handleSize)..(vm.maskSy+handleSize)) -> HitResult.LeftTop
-                // 右上
-                (x in (vm.maskEx-handleSize)..(vm.maskEx+handleSize) && y in (vm.maskSy-handleSize)..(vm.maskSy+handleSize)) -> HitResult.RightTop
-                // 左下
-                (x in (vm.maskSx-handleSize)..(vm.maskSx+handleSize) && y in (vm.maskEy-handleSize)..(vm.maskEy+handleSize)) -> HitResult.LeftBottom
-                // 右下
-                (x in (vm.maskEx-handleSize)..(vm.maskEx+handleSize) && y in (vm.maskEy-handleSize)..(vm.maskEy+handleSize)) -> HitResult.RightBottom
-                // mask 内部
-                (x in vm.maskSx..vm.maskEx && y in vm.maskSy..vm.maskEy) -> HitResult.Move
-                else -> HitResult.None
-            }
-        }
-
-        fun reset() {
-            hit = HitResult.None
-        }
-        var x:Float = 0f
-        var y:Float = 0f
-        var sx:Float = 0f
-        var sy:Float = 0f
-
-//        val isDragging get() = hit != HitResult.None
-
-        fun start(x:Float, y:Float): Boolean {
-            val vm = viewModel ?: return false
-            val hit = hitTest(x, y)
-            if (hit == HitResult.None) return false
-            this.hit = hit
-            this.x = x
-            this.y = y
-            this.sx = vm.maskSx
-            this.sy = vm.maskSy
-            return true
-        }
-
-        fun move(x:Float, y:Float) {
-            val vm = viewModel ?: return
-            val dx = x - this.x
-            val dy = y - this.y
-            vm.moveTo(sx + dx, sy + dy)
-        }
-    }
-    private val dragState = DragState()
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        val vm = viewModel
-        if (vm==null || !showHandle) {
-            return super.onTouchEvent(event)
-        }
-        when(event.action) {
-            MotionEvent.ACTION_DOWN -> {
-                // このビューがタッチイベントを受け取ることを宣言する
-                return dragState.start(event.x, event.y)
-            }
-            MotionEvent.ACTION_MOVE -> {
-                when(dragState.hit) {
-                    HitResult.LeftTop -> {
-                        vm.moveLeftTop(event.x, event.y)
-                        vm.clearDirty { invalidate() }
+    Canvas(
+        modifier.pointerInput(viewModel, editable, padding) {
+            if (!editable) return@pointerInput
+            val pad = padding.toPx()
+            val minTouchSize = MIN_TOUCH_SIZE.toPx()
+            fun geometry() = CropMaskGeometry(viewModel.getParams(), size.width.toFloat(), size.height.toFloat(), pad)
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                val start = geometry()
+                val hit = start.hitTest(down.position.x, down.position.y, minTouchSize)
+                if (hit == CropMaskHit.None) return@awaitEachGesture
+                down.consume()
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    if (change.positionChanged()) {
+                        val (x, y) = change.position
+                        val aspect = viewModel.aspectRatio
+                        viewModel.setParams(
+                            when (hit) {
+                                CropMaskHit.LeftTop -> geometry().moveLeftTop(x, y, aspect)
+                                CropMaskHit.RightTop -> geometry().moveRightTop(x, y, aspect)
+                                CropMaskHit.LeftBottom -> geometry().moveLeftBottom(x, y, aspect)
+                                CropMaskHit.RightBottom -> geometry().moveRightBottom(x, y, aspect)
+                                else -> start.moveTo(start.sx + x - down.position.x, start.sy + y - down.position.y)
+                            }
+                        )
                     }
-                    HitResult.RightTop -> {
-                        vm.moveRightTop(event.x, event.y)
-                        vm.clearDirty { invalidate() }
-                    }
-                    HitResult.LeftBottom -> {
-                        vm.moveLeftBottom(event.x, event.y)
-                        vm.clearDirty { invalidate() }
-                    }
-                    HitResult.RightBottom -> {
-                        vm.moveRightBottom(event.x, event.y)
-                        vm.clearDirty { invalidate() }
-                    }
-                    HitResult.Move -> {
-                        // マスクの中心をタッチ位置に移動する
-                        dragState.move(event.x, event.y)
-                        vm.clearDirty { invalidate() }
-                    }
-                    else -> {}
+                    change.consume()
                 }
-                return true
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                // タッチ終了
-                dragState.reset()
-                return true
-            }
-            else -> {}
         }
-
-        return super.onTouchEvent(event)
+    ) {
+        val g = CropMaskGeometry(params, size.width, size.height, padding.toPx())
+        // 切り抜かれる範囲の外側
+        clipRect(g.sx, g.sy, g.ex, g.ey, ClipOp.Difference) {
+            drawRect(colors.mask, Offset(g.minX, g.minY), Size(g.viewWidth, g.viewHeight))
+        }
+        // 枠
+        drawRect(colors.frame, Offset(g.sx, g.sy), Size(g.ex - g.sx, g.ey - g.sy), style = Stroke(1.dp.toPx()))
+        // 四隅のハンドル
+        if (editable && g.padding > 0f) {
+            val strokeWidth = HANDLE_STROKE_WIDTH.toPx()
+            for (center in listOf(Offset(g.sx, g.sy), Offset(g.ex, g.sy), Offset(g.sx, g.ey), Offset(g.ex, g.ey))) {
+                drawCircle(colors.handleFill, g.padding, center)
+                drawCircle(colors.handleStroke, g.padding - strokeWidth / 2, center, style = Stroke(strokeWidth))
+            }
+        }
     }
 }

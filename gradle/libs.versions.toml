@@ -4,6 +4,8 @@ agp = "9.5.3"
 # ksp のバージョンは、kotlin_version と同じ世代のものを指定する必要がある。
 # https://github.com/google/ksp/releases で確認する。
 ksp = "2.3.11"
+# Compose コンパイラプラグイン。AGP 内蔵の Kotlin と同じバージョンにする。
+kotlinCompose = "2.2.10"
 
 coreKtx = "1.19.1"
 junit = "4.13.2"
@@ -12,49 +14,49 @@ espressoCore = "3.7.0"
 appcompat = "1.8.0"
 material = "1.14.0"
 activity = "1.13.0"
-constraintlayout = "2.2.2"
 media3ExoplayerVersion = "1.11.1"
 
 androidLogger = "2.3.4"
-androidUtilities = "4.18.1"
-androidBinding = "1.16.3"
-androidViewex = "1.3.0"
-androidDialog = "7.4.2"
+androidUtilities = "4.18.2"
 androidThemes = "0.0.5"
 androidMediaProcessor = "5.4.2"
-androidMediaPlayer = "5.0.0"
-slidingpanelayout = "1.2.0"
+androidMediaPlayer = "5.1.0"
+androidComposeDialog = "0.1.1"
+androidComposeUtil = "0.1.0"
+composeBom = "2026.12.00"
 documentfile = "1.1.0"
 roomRuntime = "2.8.5"
 roomCompiler = "2.8.5"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
-androidx-slidingpanelayout = { module = "androidx.slidingpanelayout:slidingpanelayout", version.ref = "slidingpanelayout" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }
 androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espressoCore" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
-androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3ExoplayerVersion" }
 androidx-media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3ExoplayerVersion" }
 material = { group = "com.google.android.material", name = "material", version.ref = "material" }
 androidx-activity = { group = "androidx.activity", name = "activity", version.ref = "activity" }
-androidx-constraintlayout = { group = "androidx.constraintlayout", name = "constraintlayout", version.ref = "constraintlayout" }
 androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "roomCompiler" }
 androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "roomRuntime" }
 
 android-logger = { module = "com.github.toyota-m2k:android-logger", version.ref = "androidLogger" }
 android-utilities = { module = "com.github.toyota-m2k:android-utilities", version.ref = "androidUtilities" }
-android-viewex = { module = "com.github.toyota-m2k:android-viewex", version.ref = "androidViewex" }
-android-binding = { module = "com.github.toyota-m2k:android-binding", version.ref = "androidBinding" }
-android-dialog = { module = "com.github.toyota-m2k:android-dialog", version.ref = "androidDialog" }
 android-themes = { module = "com.github.toyota-m2k:android-themes", version.ref = "androidThemes" }
-android-media-player = { module = "com.github.toyota-m2k.android-media-player:android-media-player", version.ref = "androidMediaPlayer" }
+android-compose-dialog = { module = "com.github.toyota-m2k:android-compose-dialog", version.ref = "androidComposeDialog" }
+android-compose-util = { module = "com.github.toyota-m2k:android-compose-util", version.ref = "androidComposeUtil" }
+android-media-player-compose = { module = "com.github.toyota-m2k.android-media-player:android-media-player-compose", version.ref = "androidMediaPlayer" }
 android-media-processor = { module = "com.github.toyota-m2k:android-media-processor", version.ref = "androidMediaProcessor" }
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
+
+androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
+androidx-compose-ui = { module = "androidx.compose.ui:ui" }
+androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
+androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlinCompose" }
 devtool-ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 

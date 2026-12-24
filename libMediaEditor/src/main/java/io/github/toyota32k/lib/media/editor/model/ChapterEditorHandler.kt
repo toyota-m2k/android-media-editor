@@ -1,7 +1,5 @@
 package io.github.toyota32k.lib.media.editor.model
 
-import io.github.toyota32k.binder.command.IUnitCommand
-import io.github.toyota32k.binder.command.LiteUnitCommand
 import io.github.toyota32k.lib.media.editor.model.AmeGlobal.logger
 import io.github.toyota32k.lib.player.model.IChapter
 import io.github.toyota32k.lib.player.model.IChapterList
@@ -40,13 +38,6 @@ open class ChapterEditorHandler(protected val playerModel: IPlayerModel, support
     }
     protected val chapterEditor = ChapterEditor()
     override val chapterEditable = if(supportChapterEditing) playerModel.isCurrentSourceVideo else MutableStateFlow(false)
-    override val commandAddChapter: IUnitCommand = LiteUnitCommand(::onAddChapter)
-    override val commandAddSkippedChapterBefore: IUnitCommand = LiteUnitCommand(::onAddSkippedChapterBefore)
-    override val commandToggleSkipChapter: IUnitCommand = LiteUnitCommand(::onToggleSkipChapter)
-    override val commandRemoveChapterBefore: IUnitCommand = LiteUnitCommand(::onRemoveChapterBefore)
-    override val commandRemoveChapterAfter: IUnitCommand = LiteUnitCommand(::onRemoveChapterAfter)
-    override val commandUndoChapter: IUnitCommand = LiteUnitCommand(::onUndoChapter)
-    override val commandRedoChapter: IUnitCommand = LiteUnitCommand(::onRedoChapter)
     override val chapterListModified: Flow<Boolean> = combine(chapterEditable, chapterEditor.canUndo) {editable, _-> editable && chapterEditor.isDirty}
     override val isDirty:Boolean get() = chapterEditable.value && chapterEditor.isDirty
 
@@ -54,10 +45,10 @@ open class ChapterEditorHandler(protected val playerModel: IPlayerModel, support
         chapterEditor.clearDirty()
     }
 
-    open fun onAddChapter() {
+    override fun addChapter() {
         chapterEditor.addChapter(playerModel.currentPosition, "", null)
     }
-    open fun onAddSkippedChapterBefore() {
+    override fun addSkippedChapterBefore() {
         val neighbor = chapterEditor.getNeighborChapters(playerModel.currentPosition)
         val prev = neighbor.getPrevChapter(chapterEditor)
         if(neighbor.hit<0) {
@@ -71,22 +62,22 @@ open class ChapterEditorHandler(protected val playerModel: IPlayerModel, support
             chapterEditor.skipChapter(prev, true)
         }
     }
-    open fun onToggleSkipChapter() {
+    override fun toggleSkipChapter() {
         val chapter = chapterEditor.getChapterAround(playerModel.currentPosition) ?: return
         chapterEditor.skipChapter(chapter, !chapter.skip)
     }
-    open fun onRemoveChapterBefore() {
+    override fun removeChapterBefore() {
         val neighbor = chapterEditor.getNeighborChapters(playerModel.currentPosition)
         chapterEditor.removeChapterAt(neighbor.prev)
     }
-    open fun onRemoveChapterAfter() {
+    override fun removeChapterAfter() {
         val neighbor = chapterEditor.getNeighborChapters(playerModel.currentPosition)
         chapterEditor.removeChapterAt(neighbor.next)
     }
-    open fun onUndoChapter() {
+    override fun undoChapter() {
         chapterEditor.undo()
     }
-    open fun onRedoChapter() {
+    override fun redoChapter() {
         chapterEditor.redo()
     }
 

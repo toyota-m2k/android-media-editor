@@ -1,88 +1,51 @@
 package io.github.toyota32k.media.editor.dialog
 
-import android.app.Application
-import android.app.WallpaperManager
-import android.graphics.Bitmap
-import android.graphics.Rect
-import android.os.Bundle
-import android.view.View
-import androidx.annotation.IdRes
-import io.github.toyota32k.binder.BindingMode
-import io.github.toyota32k.binder.BoolConvert
-import io.github.toyota32k.binder.IIDValueResolver
-import io.github.toyota32k.binder.checkBinding
-import io.github.toyota32k.binder.materialRadioButtonGroupBinding
-import io.github.toyota32k.binder.multiEnableBinding
-import io.github.toyota32k.binder.multiVisibilityBinding
-import io.github.toyota32k.binder.radioGroupBinding
-import io.github.toyota32k.dialog.UtDialog
-import io.github.toyota32k.dialog.UtDialogEx
-import io.github.toyota32k.dialog.task.UtAndroidViewModel
-import io.github.toyota32k.dialog.task.UtDialogViewModel
-import io.github.toyota32k.dialog.task.application
-import io.github.toyota32k.dialog.task.getViewModel
-import io.github.toyota32k.media.editor.databinding.DialogWallpaperBinding
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import io.github.toyota32k.compose.dialog.UtComposeDialog
 import io.github.toyota32k.media.editor.R
+import io.github.toyota32k.media.editor.compose.LabeledCheckbox
+import io.github.toyota32k.media.editor.compose.LabeledRadioButton
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
-import java.util.concurrent.CancellationException
 
-class WallpaperDialog : UtDialogEx() {
-    class WallpaperViewModel() : UtDialogViewModel() {
-        enum class Target(@param:IdRes val id:Int) {
-            WALLPAPER(R.id.radio_wallpaper),
-            FILE(R.id.radio_file),
-            ;
-            companion object {
-                fun valueOf(@IdRes id: Int): Target? {
-                    return entries.find { it.id == id }
-                }
-            }
-            object IDResolver : IIDValueResolver<Target> {
-                override fun id2value(id: Int): Target? = valueOf(id)
-                override fun value2id(v: Target): Int = v.id
-            }
-        }
-        enum class FileStore(@param:IdRes val id:Int) {
-            SAVE_FILE(R.id.save_file),
-            SAVE_IN_ALBUM(R.id.save_in_album),
-            ;
-            companion object {
-                fun valueOf(@IdRes id: Int): FileStore? {
-                    return entries.find { it.id == id }
-                }
-            }
-            object IDResolver : IIDValueResolver<FileStore> {
-                override fun id2value(id: Int): FileStore? = valueOf(id)
-                override fun value2id(v: FileStore): Int = v.id
-            }
-        }
+/**
+ * スナップショットの使いみち（壁紙に設定、またはファイルに保存）を選ぶダイアログ
+ */
+class WallpaperDialog(private val viewModel: WallpaperViewModel) : UtComposeDialog() {
+    class WallpaperViewModel : ViewModel() {
+        enum class Target { WALLPAPER, FILE }
+        enum class FileStore { SAVE_FILE, SAVE_IN_ALBUM }
 
         val target = MutableStateFlow(Target.WALLPAPER)
         val fileStore = MutableStateFlow(FileStore.SAVE_FILE)
-
-//        val saveFile = fileStore.map { it == FileStore.SAVE_FILE }
-//        val saveInAlbum = fileStore.map { it== FileStore.SAVE_IN_ALBUM }
-        val displayName = MutableStateFlow<String>("")
+        val displayName = MutableStateFlow("")
         val lockScreen = MutableStateFlow(false)
         val homeScreen = MutableStateFlow(false)
-
         val useCropHint = MutableStateFlow(false)
-        val isReady = combine(target, fileStore, lockScreen, homeScreen, displayName) {
-            target, fileStore, lockScreen, homeScreen, displayName->
-            if (target==Target.WALLPAPER) {
-                lockScreen || homeScreen
-            } else {
-                fileStore==FileStore.SAVE_FILE || displayName.isNotBlank()
-            }
-        }
     }
 
-    private lateinit var controls: DialogWallpaperBinding
-    private val viewModel: WallpaperViewModel by lazy { getViewModel() }
-
-    override fun preCreateBodyView() {
+    init {
         leftButtonType = ButtonType.CANCEL
         rightButtonType = ButtonType.DONE
         title = "Wallpaper"
@@ -91,21 +54,72 @@ class WallpaperDialog : UtDialogEx() {
         heightOption = HeightOption.COMPACT
     }
 
-    override fun createBodyView(savedInstanceState: Bundle?, inflater: IViewInflater): View {
-        controls = DialogWallpaperBinding.inflate(inflater.layoutInflater)
-        binder
-            .owner(this)
-            .materialRadioButtonGroupBinding(controls.radioGroupTargets, viewModel.target, WallpaperViewModel.Target.IDResolver, BindingMode.TwoWay)
-            .radioGroupBinding(controls.fileRadioGroup, viewModel.fileStore, WallpaperViewModel.FileStore.IDResolver, BindingMode.TwoWay)
+    @Composable
+    override fun Content() {
+        val target by viewModel.target.collectAsState()
+        val fileStore by viewModel.fileStore.collectAsState()
+        val displayName by viewModel.displayName.collectAsState()
+        val lockScreen by viewModel.lockScreen.collectAsState()
+        val homeScreen by viewModel.homeScreen.collectAsState()
 
-            .checkBinding(controls.lockScreen, viewModel.lockScreen)
-            .checkBinding(controls.homeScreen, viewModel.homeScreen)
-            .checkBinding(controls.useCropHint, viewModel.useCropHint)
+        val isReady = when (target) {
+            WallpaperViewModel.Target.WALLPAPER -> lockScreen || homeScreen
+            WallpaperViewModel.Target.FILE -> fileStore == WallpaperViewModel.FileStore.SAVE_FILE || displayName.isNotBlank()
+        }
+        SideEffect { rightButtonEnabled = isReady }
 
-            .multiVisibilityBinding(arrayOf(controls.lockScreen, controls.homeScreen, controls.useCropHint), viewModel.target.map { it == WallpaperViewModel.Target.WALLPAPER } )
-            .multiVisibilityBinding(arrayOf(controls.fileRadioGroup, controls.fileName), viewModel.target.map { it == WallpaperViewModel.Target.FILE } )
-
-            .dialogRightButtonEnable(viewModel.isReady)
-        return controls.root
+        Column(Modifier.padding(horizontal = 40.dp, vertical = 20.dp).width(240.dp)) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 15.dp)) {
+                val items = listOf(
+                    WallpaperViewModel.Target.WALLPAPER to R.string.wallpaper,
+                    WallpaperViewModel.Target.FILE to R.string.file,
+                )
+                items.forEachIndexed { index, (value, label) ->
+                    SegmentedButton(
+                        selected = target == value,
+                        onClick = { viewModel.target.value = value },
+                        shape = SegmentedButtonDefaults.itemShape(index, items.size),
+                        icon = {},
+                    ) {
+                        Text(stringResource(label), maxLines = 1)
+                    }
+                }
+            }
+            when (target) {
+                WallpaperViewModel.Target.FILE -> {
+                    LabeledRadioButton(
+                        stringResource(R.string.save_as_file),
+                        fileStore == WallpaperViewModel.FileStore.SAVE_FILE,
+                        { viewModel.fileStore.value = WallpaperViewModel.FileStore.SAVE_FILE },
+                    )
+                    LabeledRadioButton(
+                        stringResource(R.string.save_to_album),
+                        fileStore == WallpaperViewModel.FileStore.SAVE_IN_ALBUM,
+                        { viewModel.fileStore.value = WallpaperViewModel.FileStore.SAVE_IN_ALBUM },
+                    )
+                    TextField(
+                        value = displayName,
+                        onValueChange = { viewModel.displayName.value = it },
+                        placeholder = { Text(stringResource(R.string.file_name)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(start = 30.dp),
+                    )
+                }
+                WallpaperViewModel.Target.WALLPAPER -> {
+                    val useCropHint by viewModel.useCropHint.collectAsState()
+                    LabeledCheckbox(stringResource(R.string.wallpaper_lock_screen), lockScreen, { viewModel.lockScreen.value = it })
+                    LabeledCheckbox(stringResource(R.string.wallpaper_home_screen), homeScreen, { viewModel.homeScreen.value = it })
+                    Row(
+                        Modifier
+                            .toggleable(useCropHint, role = Role.Switch) { viewModel.useCropHint.value = it }
+                            .heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(stringResource(R.string.set_clop_hint), Modifier.padding(end = 16.dp))
+                        Switch(useCropHint, onCheckedChange = null)
+                    }
+                }
+            }
+        }
     }
 }
